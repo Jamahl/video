@@ -84,4 +84,56 @@ describe("chatReducer", () => {
     s = chatReducer(s, { type: "reset" });
     expect(s.turns).toHaveLength(0);
   });
+
+  it("dedupes consecutive identical job events from any source", () => {
+    let s: ChatState = chatReducer(initialState, {
+      type: "start_assistant",
+      id: "a1",
+    });
+    const ev = MOCK_EDIT_REGION_RECOLOR.events[1]; // a "stage" event
+    s = chatReducer(s, { type: "job_event", turnId: "a1", event: ev });
+    s = chatReducer(s, { type: "realtime_job_event", event: ev });
+    s = chatReducer(s, { type: "job_event", turnId: "a1", event: ev });
+    const a = s.turns[0];
+    if (a.role === "assistant") {
+      expect(a.jobs[0].events).toHaveLength(1);
+    }
+  });
+
+  it("realtime_job_event routes by job_id and updates the right turn", () => {
+    const start = MOCK_EDIT_REGION_RECOLOR.events[0];
+    const stage = MOCK_EDIT_REGION_RECOLOR.events[1];
+    const completed =
+      MOCK_EDIT_REGION_RECOLOR.events[
+        MOCK_EDIT_REGION_RECOLOR.events.length - 1
+      ];
+
+    let s: ChatState = chatReducer(initialState, {
+      type: "start_assistant",
+      id: "a1",
+    });
+    // SSE seeds the thread with "started"
+    s = chatReducer(s, { type: "job_event", turnId: "a1", event: start });
+    // Realtime adds two more events
+    s = chatReducer(s, { type: "realtime_job_event", event: stage });
+    s = chatReducer(s, { type: "realtime_job_event", event: completed });
+    const a = s.turns[0];
+    if (a.role === "assistant") {
+      expect(a.jobs[0].events).toHaveLength(3);
+      expect(a.jobs[0].status).toBe("completed");
+    }
+  });
+
+  it("realtime_job_event is a no-op when no thread exists for job_id", () => {
+    let s: ChatState = chatReducer(initialState, {
+      type: "start_assistant",
+      id: "a1",
+    });
+    const stage = MOCK_EDIT_REGION_RECOLOR.events[1];
+    s = chatReducer(s, { type: "realtime_job_event", event: stage });
+    const a = s.turns[0];
+    if (a.role === "assistant") {
+      expect(a.jobs).toHaveLength(0);
+    }
+  });
 });
