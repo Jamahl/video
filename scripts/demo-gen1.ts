@@ -26,7 +26,7 @@ try {
 
 import { supabaseServer } from "@/lib/clients/supabase";
 import { generateVideoHandler } from "@/lib/tools/handlers/generate-video";
-import type { LongToolContext } from "@/lib/tools/handler-types";
+import type { HandlerContext } from "@/lib/tools/dispatch";
 
 async function ensureDevProject(): Promise<string> {
   const supa = supabaseServer();
@@ -85,16 +85,15 @@ async function main() {
   console.log(`[demo] prompt="${prompt}" duration=${duration_s}s aspect=${aspect_ratio}`);
 
   const started = Date.now();
-  const ctx: LongToolContext = {
+  const ctx: HandlerContext = {
     job_id: jobId,
     project_id: projectId,
-    tool_name: "generate_video",
-    emit: async (msg) => {
+    request_id: `demo-${Date.now()}`,
+    emitStage: async (stage, opts = {}) => {
       const elapsed = ((Date.now() - started) / 1000).toFixed(1);
-      const tag = msg.stage ? `stage=${msg.stage}` : `event=${msg.event}`;
-      const pct = msg.pct !== undefined ? ` pct=${msg.pct}` : "";
-      const text = msg.message ? ` ${msg.message}` : "";
-      console.log(`[demo ${elapsed}s] ${tag}${pct}${text}`);
+      const pct = opts.pct !== undefined ? ` pct=${opts.pct}` : "";
+      const text = opts.message ? ` ${opts.message}` : "";
+      console.log(`[demo ${elapsed}s] stage=${stage}${pct}${text}`);
     },
   };
 

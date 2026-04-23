@@ -25,6 +25,7 @@ import {
 } from "@/lib/tools/dispatch";
 import { makeTriggerHandlerEntry } from "@/lib/tools/long-invoke";
 import type { ToolClass } from "@/lib/tools/types";
+import { generateVideoLongHandler } from "@/lib/tools/handlers/generate-video";
 
 // ----- Sensible first stage per tool so jobs.stage_logs_json records the
 //       pipeline shape even while real handlers are still being built.
@@ -134,6 +135,9 @@ export function registerDefaultHandlers(force = false): void {
       registerHandler(name, makeInlineStub(name, klass));
     }
   }
+
+  // GEN track real implementations — replace the generation-class stubs.
+  registerLongHandler(generateVideoLongHandler);
 }
 
 // Eagerly register on module import so any server entry point (API route,
