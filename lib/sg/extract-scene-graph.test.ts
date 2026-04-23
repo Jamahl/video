@@ -41,6 +41,7 @@ function videosRepoImpl() {
     getPlaybackUrl: vi.fn(async () => "https://signed.example/vid-1.mp4"),
     readShotMetadataCache: vi.fn(() => undefined),
     writeShotMetadataCache: vi.fn(async () => {}),
+    setShots: vi.fn(async () => {}),
   };
 }
 

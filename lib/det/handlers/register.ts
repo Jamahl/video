@@ -1,0 +1,20 @@
+// DET handler registration. Imported as a side-effect module by
+// lib/tools/handlers.ts so the dispatcher's stubs are overridden with
+// real DET implementations on server boot.
+//
+// Add one line per shipped handler — every tool left out falls back to
+// the "handler_not_implemented" stub ORC registered.
+
+import { registerHandler } from "@/lib/tools/dispatch";
+import { trimHandler } from "./trim";
+import { changeSpeedHandler } from "./change-speed";
+
+let registered = false;
+
+export function registerDetHandlers(force = false): void {
+  if (registered && !force) return;
+  registered = true;
+
+  registerHandler("trim", { class: "deterministic", run: trimHandler });
+  registerHandler("change_speed", { class: "deterministic", run: changeSpeedHandler });
+}

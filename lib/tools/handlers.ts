@@ -26,6 +26,7 @@ import {
 import { makeTriggerHandlerEntry } from "@/lib/tools/long-invoke";
 import type { ToolClass } from "@/lib/tools/types";
 import { generateVideoLongHandler } from "@/lib/tools/handlers/generate-video";
+import { registerDetHandlers } from "@/lib/det/handlers/register";
 
 // ----- Sensible first stage per tool so jobs.stage_logs_json records the
 //       pipeline shape even while real handlers are still being built.
@@ -143,3 +144,6 @@ export function registerDefaultHandlers(force = false): void {
 // Eagerly register on module import so any server entry point (API route,
 // Trigger.dev task, script) that touches the dispatcher gets the full set.
 registerDefaultHandlers();
+// Per-track overrides. Registered after the default stubs so real
+// implementations replace them. Tracks add one line here as each ships.
+registerDetHandlers();
