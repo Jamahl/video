@@ -91,7 +91,7 @@ export function makeGenerateVideoHandler(
 
     await ctx.emit({ event: "stage", stage: "queued", message: "Queued on Replicate." });
 
-    const replicateInput = buildReplicateInput(parsed, pin);
+    const { input: replicateInput, deliveredDurationS } = buildReplicateInput(parsed, pin);
 
     const prediction = await run({
       version: pin.version,
@@ -133,16 +133,16 @@ export function makeGenerateVideoHandler(
       video_url: signedUrl,
       prompt: parsed.prompt,
       aspect_ratio: parsed.aspect_ratio,
-      duration_s: parsed.duration_s,
+      duration_s: deliveredDurationS,
     });
 
     const predictSeconds =
       typeof prediction.metrics?.predict_time === "number"
         ? (prediction.metrics.predict_time as number)
-        : parsed.duration_s;
+        : deliveredDurationS;
     const cogsUsd = round2(
       actualCostUsd(pin, {
-        duration_s: parsed.duration_s,
+        duration_s: deliveredDurationS,
         predict_time_s: predictSeconds,
       }),
     );
@@ -184,21 +184,31 @@ function pickModel(p: GenerateVideoInput): ReplicateModelPin {
   return MODEL_PINS[p.model];
 }
 
+type BuiltInput = {
+  input: Record<string, unknown>;
+  // Delivered length of the generated clip. May differ from the requested
+  // `duration_s` when the provider only supports a coarse enum (Kling: 5|10).
+  deliveredDurationS: number;
+};
+
 function buildReplicateInput(
   p: GenerateVideoInput,
   pin: ReplicateModelPin,
-): Record<string, unknown> {
+): BuiltInput {
   switch (pin.slug) {
     case "wan-video/wan-2.2-t2v-fast": {
       const { fps, num_frames } = wanFrameBudget(p.duration_s);
       return {
-        prompt: p.prompt,
-        aspect_ratio: p.aspect_ratio,
-        num_frames,
-        frames_per_second: fps,
-        go_fast: true,
-        interpolate_output: true,
-        resolution: "480p",
+        input: {
+          prompt: p.prompt,
+          aspect_ratio: p.aspect_ratio,
+          num_frames,
+          frames_per_second: fps,
+          go_fast: true,
+          interpolate_output: true,
+          resolution: "480p",
+        },
+        deliveredDurationS: num_frames / fps,
       };
     }
     case "wan-video/wan-2.2-i2v-fast": {
@@ -207,34 +217,47 @@ function buildReplicateInput(
       }
       const { fps, num_frames } = wanFrameBudget(p.duration_s);
       return {
-        prompt: p.prompt,
-        image: p.reference_image_url,
-        num_frames,
-        frames_per_second: fps,
-        go_fast: true,
-        interpolate_output: true,
-        resolution: "480p",
+        input: {
+          prompt: p.prompt,
+          image: p.reference_image_url,
+          num_frames,
+          frames_per_second: fps,
+          go_fast: true,
+          interpolate_output: true,
+          resolution: "480p",
+        },
+        deliveredDurationS: num_frames / fps,
       };
     }
-    case "kwaivgi/kling-v2.1": {
-      if (!p.reference_image_url) {
-        throw new Error("kling-2.1 requires reference_image_url (start_image)");
-      }
+    case "kwaivgi/kling-v2.1-master": {
+      // Replicate Kling Master accepts duration ∈ {5, 10} and
+      // aspect_ratio ∈ {16:9, 9:16, 1:1}. Snap both to the nearest legal
+      // value rather than erroring — the schema-level enum is the user
+      // contract, but Replicate rejects anything else.
+      const duration = p.duration_s >= 8 ? 10 : 5;
+      const aspect_ratio = klingAspect(p.aspect_ratio);
       return {
-        prompt: p.prompt,
-        start_image: p.reference_image_url,
-        duration: clamp(p.duration_s, 5, 10),
-        mode: "standard",
+        input: {
+          prompt: p.prompt,
+          duration,
+          aspect_ratio,
+          ...(p.reference_image_url ? { start_image: p.reference_image_url } : {}),
+        },
+        deliveredDurationS: duration,
       };
     }
     case "google/veo-3-fast": {
+      const duration = clamp(p.duration_s, 4, 8);
       return {
-        prompt: p.prompt,
-        duration: clamp(p.duration_s, 4, 8),
-        aspect_ratio: p.aspect_ratio,
-        resolution: "1080p",
-        generate_audio: true,
-        ...(p.reference_image_url ? { image: p.reference_image_url } : {}),
+        input: {
+          prompt: p.prompt,
+          duration,
+          aspect_ratio: p.aspect_ratio,
+          resolution: "1080p",
+          generate_audio: true,
+          ...(p.reference_image_url ? { image: p.reference_image_url } : {}),
+        },
+        deliveredDurationS: duration,
       };
     }
     default:
@@ -287,6 +310,15 @@ function clamp(n: number, lo: number, hi: number): number {
 // Wan 2.2 t2v/i2v fast hard-caps num_frames at 121. For 10 s output we pick
 // a lower base fps and let `interpolate_output=true` carry the delivered
 // clip up to 30 fps. Minimum fps kept at 8 to avoid perceptible base judder.
+// Kling Master only accepts 16:9, 9:16, 1:1. Fall back to 9:16 for 4:5 so a
+// user request never hits a 422 from Replicate just because of aspect.
+function klingAspect(requested: string): "16:9" | "9:16" | "1:1" {
+  if (requested === "16:9" || requested === "9:16" || requested === "1:1") {
+    return requested;
+  }
+  return "9:16";
+}
+
 function wanFrameBudget(duration_s: number): { fps: number; num_frames: number } {
   const MAX_FRAMES = 121;
   const MIN_FRAMES = 41;
