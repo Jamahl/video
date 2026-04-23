@@ -119,16 +119,30 @@ export function memoryVideosRepo(videos: VideoRow[]): VideosRepo {
       throw new IntelError("video_not_found", `memory repo video ${v.id} missing url`);
     },
     readShotMetadataCache(v, hash) {
-      const meta = (v.shot_metadata_json ?? {}) as { cache?: Record<string, { hash: string; created_at: string; payload: Json }> };
+      const meta = (v.shot_metadata_json ?? {}) as {
+        cache?: Record<string, { hash: string; created_at: string; payload: Json }>;
+      };
       return meta.cache?.[hash];
     },
     async writeShotMetadataCache(id, hash, payload) {
       const v = byId.get(id);
       if (!v) throw new IntelError("video_not_found", `video ${id} not in memory repo`);
-      const meta = (v.shot_metadata_json ?? {}) as { cache?: Record<string, { hash: string; created_at: string; payload: Json }> };
+      const meta = (v.shot_metadata_json ?? {}) as {
+        cache?: Record<string, { hash: string; created_at: string; payload: Json }>;
+      };
       const cache = { ...(meta.cache ?? {}) };
       cache[hash] = { hash, created_at: new Date().toISOString(), payload };
       v.shot_metadata_json = { ...meta, cache } as unknown as Json;
+    },
+    async setShots(id, shots) {
+      const v = byId.get(id);
+      if (!v) throw new IntelError("video_not_found", `video ${id} not in memory repo`);
+      const meta = (v.shot_metadata_json ?? {}) as Record<string, unknown>;
+      v.shot_metadata_json = {
+        ...meta,
+        shots,
+        shots_updated_at: new Date().toISOString(),
+      } as unknown as Json;
     },
   };
 }

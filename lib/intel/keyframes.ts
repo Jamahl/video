@@ -60,6 +60,25 @@ export function evenlySpacedTimestamps(duration_s: number, n: number): number[] 
   return Array.from({ length: n }, (_, i) => ((i + 0.5) / n) * duration_s);
 }
 
+// Sample one frame at a specific timestamp. Used by scene_detect to grab
+// per-shot thumbnails at the shot midpoint.
+export async function sampleFrameAt(
+  videoPathOrUrl: string,
+  t_s: number,
+  opts: Pick<SampleKeyframesOptions, "max_width" | "ffmpeg_bin"> = {},
+): Promise<Buffer> {
+  const maxWidth = opts.max_width ?? 768;
+  const ffmpegBin = opts.ffmpeg_bin ?? "ffmpeg";
+  const workdir = await mkdtemp(join(tmpdir(), "intel-thumb-"));
+  try {
+    const outPath = join(workdir, "frame.png");
+    await runFfmpegSingleFrame(ffmpegBin, videoPathOrUrl, Math.max(0, t_s), outPath, maxWidth);
+    return await readFile(outPath);
+  } finally {
+    await rm(workdir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function probeDurationSeconds(input: string, ffprobeBin: string): Promise<number> {
   const { stdout } = await run(ffprobeBin, [
     "-v",
