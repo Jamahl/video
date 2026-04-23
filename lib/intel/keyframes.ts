@@ -79,7 +79,7 @@ export async function sampleFrameAt(
   }
 }
 
-async function probeDurationSeconds(input: string, ffprobeBin: string): Promise<number> {
+export async function probeDurationSeconds(input: string, ffprobeBin = "ffprobe"): Promise<number> {
   const { stdout } = await run(ffprobeBin, [
     "-v",
     "error",
