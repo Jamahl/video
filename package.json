@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "smoke:clients": "tsx scripts/smoke-clients.ts",
     "demo:gen1": "NODE_OPTIONS='--conditions=react-server' tsx scripts/demo-gen1.ts",
+    "eval:lora": "NODE_OPTIONS='--conditions=react-server' tsx scripts/eval-lora-latency.ts",
     "gen:db-types": "tsx scripts/gen-db-types.ts",
     "setup:worktrees": "bash scripts/setup-worktrees.sh",
     "intel:describe:fixtures": "bash scripts/intel/generate-describe-fixtures.sh",

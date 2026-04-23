@@ -1,0 +1,35 @@
+{
+  "_comment": "LORA-2 latency eval manifest. Clips are public Replicate sample mp4s — swap for internal fixtures once EVAL-1 seeds evals/manifest.json. Each entry produces one cold + one warm training run.",
+  "clips": [
+    {
+      "video_id": "lora-eval-sample-1",
+      "video_url": "https://replicate.delivery/pbxt/LlUj5xhVqoYEEX5Db5Kt6VNq3fLyMr0cVi8vgPJL4bhMDbWe/sample.mp4",
+      "duration_s": 10,
+      "subject_description": "person in the foreground"
+    },
+    {
+      "video_id": "lora-eval-sample-2",
+      "video_url": "https://replicate.delivery/pbxt/LlUj5xhVqoYEEX5Db5Kt6VNq3fLyMr0cVi8vgPJL4bhMDbWe/sample.mp4",
+      "duration_s": 10,
+      "subject_description": "jacket"
+    },
+    {
+      "video_id": "lora-eval-sample-3",
+      "video_url": "https://replicate.delivery/pbxt/LlUj5xhVqoYEEX5Db5Kt6VNq3fLyMr0cVi8vgPJL4bhMDbWe/sample.mp4",
+      "duration_s": 10,
+      "subject_description": "background scene"
+    },
+    {
+      "video_id": "lora-eval-sample-4",
+      "video_url": "https://replicate.delivery/pbxt/LlUj5xhVqoYEEX5Db5Kt6VNq3fLyMr0cVi8vgPJL4bhMDbWe/sample.mp4",
+      "duration_s": 10,
+      "subject_description": "subject face close-up"
+    },
+    {
+      "video_id": "lora-eval-sample-5",
+      "video_url": "https://replicate.delivery/pbxt/LlUj5xhVqoYEEX5Db5Kt6VNq3fLyMr0cVi8vgPJL4bhMDbWe/sample.mp4",
+      "duration_s": 10,
+      "subject_description": "objects on table"
+    }
+  ]
+}
