@@ -1,3 +1,5 @@
+onlyBuiltDependencies:
+  - ffmpeg-static
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
