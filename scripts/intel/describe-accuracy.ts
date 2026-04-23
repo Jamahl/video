@@ -62,6 +62,7 @@ async function main() {
       duration_s: 3,
       aspect_ratio: "16:9",
       source_type: "upload",
+      thumb_url: null,
       shot_metadata_json: {} as Json,
     };
     const repo = memoryVideosRepo([fakeVideo]);
