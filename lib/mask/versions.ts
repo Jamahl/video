@@ -21,6 +21,14 @@ export const REPLICATE_MODELS = {
     slug: "meta/sam-2-video",
     version: "33432afdfc06a10da6b4018932893d39b0159f838b6d11dd1236dff85cc5ec1d",
   },
+  // RobustVideoMatting edge refinement (MASK-3).
+  // End-to-end on source video — does not accept a mask input. Output is an
+  // alpha-mask video (soft-edged matte, clean hair detail). MASK-4 fuses this
+  // with SAM2's binary selection.
+  rvm: {
+    slug: "arielreplicate/robust_video_matting",
+    version: "73d2128a371922d5d1abf0712a1d974be0e4e2358cc1218e4e34714767232bac",
+  },
 } as const;
 
 export type ReplicateModelId =
