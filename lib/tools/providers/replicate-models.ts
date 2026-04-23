@@ -57,15 +57,19 @@ export const WAN_22_I2V_FAST: ReplicateModelPin = {
   supportsAspectRatio: false, // derived from the input image
 };
 
-export const KLING_V21: ReplicateModelPin = {
-  name: "Kling v2.1 (standard, 720p)",
+// Kling 2.1 "Master" — the T2V-capable variant. `kwaivgi/kling-v2.1` (no
+// -master suffix) is image-to-video only on Replicate (start_image required),
+// so we use Master for the generate_video mid-tier. Aspect ratio set is a
+// subset of our schema (4:5 not supported — handler falls back to 9:16).
+export const KLING_V21_MASTER: ReplicateModelPin = {
+  name: "Kling v2.1 Master (T2V, 1080p)",
   owner: "kwaivgi",
-  slug: "kwaivgi/kling-v2.1",
-  version: "daad218feb714b03e2a1ac445986aebb9d05243cd00da2af17be2e4049f48f69",
-  pricing: { mode: "per_output_second", usdPerSecond: 0.14 }, // ~$0.70 / 5 s
+  slug: "kwaivgi/kling-v2.1-master",
+  version: "6a190b5a360fcfd057b6e702f9cdc7352a8e3f08dba0ded31cd1988991bf14a2",
+  pricing: { mode: "per_output_second", usdPerSecond: 0.28 }, // ~$1.40 / 5 s
   maxDurationS: 10,
-  supportsReferenceImage: true, // Kling requires a start_image
-  supportsAspectRatio: false,
+  supportsReferenceImage: true, // optional start_image for i2v mode
+  supportsAspectRatio: true,
 };
 
 export const VEO_3_FAST: ReplicateModelPin = {
@@ -103,7 +107,7 @@ export function actualCostUsd(
 export const MODEL_PINS = {
   "wan-2.2": WAN_22_T2V_FAST,
   "wan-2.2-i2v": WAN_22_I2V_FAST,
-  "kling-2.1": KLING_V21,
+  "kling-2.1": KLING_V21_MASTER,
   "veo-3": VEO_3_FAST,
 } as const;
 

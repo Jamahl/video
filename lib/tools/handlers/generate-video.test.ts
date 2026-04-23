@@ -188,6 +188,98 @@ describe("generate_video handler", () => {
     expect(result.video_id).toBe("vid-1");
   });
 
+  it("routes to Kling v2.1 Master (T2V) and snaps duration + aspect to legal values", async () => {
+    let capturedVersion = "";
+    let capturedInput: Record<string, unknown> | null = null;
+    const run: RunPredictionFn = async ({ version, input, onProgress }) => {
+      capturedVersion = version;
+      capturedInput = input;
+      await onProgress?.({
+        id: "pred-kling",
+        status: "succeeded",
+        pct: 100,
+        logs: null,
+        elapsedMs: 1000,
+      });
+      return {
+        id: "pred-kling",
+        output: "https://replicate.delivery/kling.mp4",
+        status: "succeeded",
+        totalMs: 1000,
+        metrics: { predict_time: 60 },
+      };
+    };
+
+    const handler = makeGenerateVideoHandler({ runPrediction: run, fetch: mockFetch() });
+    const { emit } = captureEmit();
+
+    // duration_s=7 should snap to 5; aspect 4:5 should fall back to 9:16.
+    const result = await handler(
+      {
+        prompt: "a cinematic cityscape at dusk",
+        duration_s: 7,
+        aspect_ratio: "4:5",
+        model: "kling-2.1",
+      },
+      { job_id: "job-kling", project_id: "proj-1", tool_name: "generate_video", emit },
+    );
+
+    expect(capturedVersion).toBe(
+      "6a190b5a360fcfd057b6e702f9cdc7352a8e3f08dba0ded31cd1988991bf14a2",
+    );
+    expect(capturedInput).toMatchObject({
+      prompt: "a cinematic cityscape at dusk",
+      duration: 5,
+      aspect_ratio: "9:16",
+    });
+    // No start_image key should be present when no reference image is supplied.
+    expect(capturedInput).not.toHaveProperty("start_image");
+    // Kling is output-second billing: $0.28/s × 5 s = $1.40.
+    expect(result.cogs_usd).toBeCloseTo(1.4, 2);
+    expect(result.model).toBe("kling-2.1");
+  });
+
+  it("routes Kling duration_s >= 8 up to 10 and forwards reference_image as start_image", async () => {
+    let capturedInput: Record<string, unknown> | null = null;
+    const run: RunPredictionFn = async ({ input, onProgress }) => {
+      capturedInput = input;
+      await onProgress?.({
+        id: "pred-kling-i2v",
+        status: "succeeded",
+        pct: 100,
+        logs: null,
+        elapsedMs: 500,
+      });
+      return {
+        id: "pred-kling-i2v",
+        output: "https://replicate.delivery/kling-i2v.mp4",
+        status: "succeeded",
+        totalMs: 500,
+        metrics: { predict_time: 30 },
+      };
+    };
+
+    const handler = makeGenerateVideoHandler({ runPrediction: run, fetch: mockFetch() });
+    const { emit } = captureEmit();
+
+    await handler(
+      {
+        prompt: "animate this portrait",
+        duration_s: 10,
+        aspect_ratio: "16:9",
+        model: "kling-2.1",
+        reference_image_url: "https://example.com/portrait.jpg",
+      },
+      { job_id: "job-kling-i2v", project_id: "proj-1", tool_name: "generate_video", emit },
+    );
+
+    expect(capturedInput).toMatchObject({
+      duration: 10,
+      aspect_ratio: "16:9",
+      start_image: "https://example.com/portrait.jpg",
+    });
+  });
+
   it("blocks premium requests that exceed the cost ceiling", async () => {
     const handler = makeGenerateVideoHandler({
       runPrediction: mockRun("https://replicate.delivery/veo.mp4"),
