@@ -55,14 +55,17 @@ async function main() {
     const fakeVideo: VideoRow = {
       id: clip.id,
       project_id: "accuracy-harness",
-      // Point the in-memory repo directly at the local file; ffmpeg accepts
-      // plain paths as `video_url`, so getPlaybackUrl returns it unchanged.
       video_url: clipPath,
       storage_key: null,
       duration_s: 3,
       aspect_ratio: "16:9",
       source_type: "upload",
       shot_metadata_json: {} as Json,
+      created_at: new Date().toISOString(),
+      parent_id: null,
+      prompt: null,
+      subject_lora_url: null,
+      thumb_url: null,
     };
     const repo = memoryVideosRepo([fakeVideo]);
     const t0 = Date.now();

@@ -1,115 +1,105 @@
-import { describe, it, expect, vi } from "vitest";
-import { insertLora, updateLora, findLoraBySubjectHash } from "./loras";
-import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/types/db";
+import { describe, expect, it } from "vitest";
+import { makeFakeSupabase } from "@/test/fake-supabase";
+import {
+  createLora,
+  findByHash,
+  getLora,
+  listByVideo,
+  setStatus,
+} from "./loras";
 
-type Sb = SupabaseClient<Database>;
+describe("loras repo", () => {
+  it("createLora defaults status to queued", async () => {
+    const { client } = makeFakeSupabase();
+    const row = await createLora(
+      { video_id: "v1", subject_description: "person", subject_hash: "h1" },
+      { client },
+    );
+    expect(row.status).toBe("queued");
+  });
 
-function mockChain(finalData: unknown, error: unknown = null) {
-  const single = vi.fn(async () => ({ data: finalData, error }));
-  const limit = vi.fn(() => ({
-    then: (resolve: (v: unknown) => unknown) => resolve({ data: finalData, error }),
-  }));
-  const order = vi.fn(() => ({ limit }));
-  const eq3 = vi.fn(() => ({ order, limit, single }));
-  const eq2 = vi.fn(() => ({ eq: eq3, order, single }));
-  const eq1 = vi.fn(() => ({ eq: eq2, select: vi.fn(() => ({ single })) }));
-  const select = vi.fn(() => ({ single, eq: eq1, order, limit }));
-  const update = vi.fn(() => ({ eq: eq1 }));
-  const insert = vi.fn(() => ({ select }));
-  const from = vi.fn(() => ({ insert, update, select }));
-  return { from, spies: { insert, update, select, eq1, eq2, eq3, order, limit, single } };
-}
+  it("findByHash returns the latest matching row", async () => {
+    const { client, table } = makeFakeSupabase();
+    table("loras").seed({
+      id: "l-old",
+      video_id: "v1",
+      subject_description: "p",
+      subject_hash: "h1",
+      replicate_model_version: "v1",
+      status: "ready",
+      training_seconds: 30,
+      created_at: "2026-04-01T00:00:00Z",
+    });
+    table("loras").seed({
+      id: "l-new",
+      video_id: "v1",
+      subject_description: "p",
+      subject_hash: "h1",
+      replicate_model_version: "v2",
+      status: "ready",
+      training_seconds: 32,
+      created_at: "2026-04-10T00:00:00Z",
+    });
+    const hit = await findByHash("v1", "h1", { client });
+    expect(hit?.id).toBe("l-new");
+  });
 
-describe("loras repo stub", () => {
-  it("insertLora posts canonical payload and returns row", async () => {
-    const row = {
-      id: "uuid-1",
-      video_id: "vid-1",
-      subject_description: "red jacket",
-      subject_hash: "abc",
-      status: "queued",
+  it("findByHash returns null on miss", async () => {
+    const { client } = makeFakeSupabase();
+    expect(await findByHash("v1", "miss", { client })).toBeNull();
+  });
+
+  it("setStatus moves row to ready and persists training_seconds", async () => {
+    const { client, table } = makeFakeSupabase();
+    table("loras").seed({
+      id: "l1",
+      video_id: "v1",
+      subject_description: "p",
+      subject_hash: "h",
       replicate_model_version: null,
+      status: "training",
       training_seconds: null,
-      created_at: "2026-04-23T00:00:00Z",
-    };
-    const m = mockChain(row);
-    const sb = { from: m.from } as unknown as Sb;
-    const out = await insertLora({
-      video_id: "vid-1",
-      subject_description: "red jacket",
-      subject_hash: "abc",
-      client: sb,
+      created_at: "2026-04-01T00:00:00Z",
     });
-    expect(out).toEqual(row);
-    expect(m.from).toHaveBeenCalledWith("loras");
+    const updated = await setStatus(
+      "l1",
+      "ready",
+      { replicate_model_version: "ver-x", training_seconds: 42 },
+      { client },
+    );
+    expect(updated.status).toBe("ready");
+    expect(updated.training_seconds).toBe(42);
+    expect(updated.replicate_model_version).toBe("ver-x");
   });
 
-  it("insertLora throws on error", async () => {
-    const m = mockChain(null, { message: "duplicate" });
-    const sb = { from: m.from } as unknown as Sb;
-    await expect(
-      insertLora({
-        video_id: "v",
-        subject_description: "s",
-        subject_hash: "h",
-        client: sb,
-      }),
-    ).rejects.toThrow(/duplicate/);
-  });
-
-  it("updateLora only patches provided keys", async () => {
-    const row = {
-      id: "uuid-1",
-      video_id: "vid-1",
-      subject_description: "red jacket",
-      subject_hash: "abc",
+  it("listByVideo returns newest first", async () => {
+    const { client, table } = makeFakeSupabase();
+    table("loras").seed({
+      id: "a",
+      video_id: "v1",
+      subject_description: "p",
+      subject_hash: "h-a",
+      replicate_model_version: null,
       status: "ready",
-      replicate_model_version: "videocursor/lora:v1",
-      training_seconds: 42,
-      created_at: "2026-04-23T00:00:00Z",
-    };
-    const m = mockChain(row);
-    const sb = { from: m.from } as unknown as Sb;
-    await updateLora({
-      id: "uuid-1",
-      status: "ready",
-      replicate_model_version: "videocursor/lora:v1",
-      training_seconds: 42,
-      client: sb,
+      training_seconds: null,
+      created_at: "2026-04-01T00:00:00Z",
     });
-    expect(m.from).toHaveBeenCalledWith("loras");
+    table("loras").seed({
+      id: "b",
+      video_id: "v1",
+      subject_description: "p",
+      subject_hash: "h-b",
+      replicate_model_version: null,
+      status: "ready",
+      training_seconds: null,
+      created_at: "2026-04-10T00:00:00Z",
+    });
+    const rows = await listByVideo("v1", { client });
+    expect(rows.map((r) => r.id)).toEqual(["b", "a"]);
   });
 
-  it("findLoraBySubjectHash scopes to ready + latest", async () => {
-    // Use a dedicated chain that returns an array (list), not a single row.
-    const list = [
-      {
-        id: "uuid-1",
-        video_id: "vid-1",
-        subject_description: "red jacket",
-        subject_hash: "abc",
-        status: "ready",
-        replicate_model_version: "videocursor/lora:v1",
-        training_seconds: 30,
-        created_at: "2026-04-23T00:00:00Z",
-      },
-    ];
-    const limitThenable = {
-      then: (resolve: (v: unknown) => unknown) => resolve({ data: list, error: null }),
-    };
-    const order = vi.fn(() => ({ limit: vi.fn(() => limitThenable) }));
-    const eq3 = vi.fn(() => ({ order }));
-    const eq2 = vi.fn(() => ({ eq: eq3 }));
-    const eq1 = vi.fn(() => ({ eq: eq2 }));
-    const select = vi.fn(() => ({ eq: eq1 }));
-    const from = vi.fn(() => ({ select }));
-    const sb = { from } as unknown as Sb;
-    const out = await findLoraBySubjectHash("vid-1", "abc", { client: sb });
-    expect(out?.id).toBe("uuid-1");
-    expect(from).toHaveBeenCalledWith("loras");
-    expect(eq1).toHaveBeenCalledWith("video_id", "vid-1");
-    expect(eq2).toHaveBeenCalledWith("subject_hash", "abc");
-    expect(eq3).toHaveBeenCalledWith("status", "ready");
+  it("getLora returns null when missing", async () => {
+    const { client } = makeFakeSupabase();
+    expect(await getLora("nope", { client })).toBeNull();
   });
 });

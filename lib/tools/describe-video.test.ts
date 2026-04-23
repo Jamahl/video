@@ -17,6 +17,11 @@ function makeVideo(overrides: Partial<VideoRow> = {}): VideoRow {
     aspect_ratio: "9:16",
     source_type: "upload",
     shot_metadata_json: {} as Json,
+    created_at: "2026-01-01T00:00:00Z",
+    parent_id: null,
+    prompt: null,
+    subject_lora_url: null,
+    thumb_url: null,
     ...overrides,
   };
 }

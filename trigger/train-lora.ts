@@ -5,7 +5,7 @@ import { subjectHash } from "@/lib/lora/subject-hash";
 import { DEFAULT_KEYFRAME_COUNT } from "@/lib/lora/constants";
 import { getSignedUrl, uploadObject } from "@/lib/storage";
 import { SIGNED_URL_TTL_SECONDS } from "@/lib/clients/supabase";
-import { insertLora, updateLora } from "@/lib/repo/loras";
+import { createLora, setStatus as setLoraStatus } from "@/lib/repo/loras";
 import type { TrainLoraPayload } from "@/lib/lora/types";
 
 // LORA-1 Trigger.dev task. Orchestrates: extract frames → zip → upload →
@@ -33,7 +33,7 @@ export const trainLoraTask = task({
     } = payload;
 
     const hash = subjectHash(video_id, subject_description);
-    const row = await insertLora({
+    const row = await createLora({
       video_id,
       subject_description,
       subject_hash: hash,
@@ -64,19 +64,14 @@ export const trainLoraTask = task({
         steps,
       });
 
-      await updateLora({
-        id: row.id,
-        status: result.status,
+      await setLoraStatus(row.id, result.status, {
         replicate_model_version: result.replicate_model_version,
         training_seconds: result.training_seconds,
       });
 
       return { job_id, lora_id: row.id, ...result };
     } catch (err) {
-      await updateLora({
-        id: row.id,
-        status: "failed",
-      });
+      await setLoraStatus(row.id, "failed");
       throw err;
     }
   },
