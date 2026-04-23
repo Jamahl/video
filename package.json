@@ -16,7 +16,9 @@
     "gen:db-types": "tsx scripts/gen-db-types.ts",
     "setup:worktrees": "bash scripts/setup-worktrees.sh",
     "intel:describe:fixtures": "bash scripts/intel/generate-describe-fixtures.sh",
-    "intel:describe:accuracy": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/intel/describe-accuracy.ts"
+    "intel:describe:accuracy": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/intel/describe-accuracy.ts",
+    "ver:gate": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/ver-regression-gate.ts",
+    "ver:report": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/ver-eval-report.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",
