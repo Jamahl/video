@@ -1,7 +1,6 @@
-// DET-2 live integration test.
-// Gated by RUN_LIVE=1. Seeds a real project + parent video in Supabase,
-// runs trimHandler end-to-end, then asserts a derived child row exists
-// with the correct parent linkage and a streamable signed URL.
+// DET-2 live integration test (RUN_LIVE=1).
+// Seeds a real project + parent video in Supabase, runs the dispatcher-
+// shaped trim handler, then verifies the derived child row + streamable URL.
 
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -13,8 +12,9 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import ffmpegStaticPath from "ffmpeg-static";
 
 import { BUCKETS, SIGNED_URL_TTL_SECONDS, supabaseServer } from "@/lib/clients/supabase";
+import type { HandlerContext } from "@/lib/tools/dispatch";
+import { getVideo } from "@/lib/repo/videos";
 import { trimHandler } from "./trim";
-import { loadVideo } from "./videos";
 
 const runLive = process.env.RUN_LIVE === "1";
 const describeLive = runLive ? describe : describe.skip;
@@ -44,7 +44,16 @@ async function genClip(dst: string, seconds: number): Promise<void> {
   });
 }
 
-describeLive("trimHandler (live, RUN_LIVE=1)", () => {
+function liveCtx(project_id: string): HandlerContext {
+  return {
+    project_id,
+    request_id: `req-${randomUUID().slice(0, 8)}`,
+    job_id: `job-${randomUUID().slice(0, 8)}`,
+    emitStage: async () => undefined,
+  };
+}
+
+describeLive("trim handler (live, RUN_LIVE=1)", () => {
   const supa = runLive ? supabaseServer() : null;
   let projectId = "";
   let parentId = "";
@@ -52,11 +61,11 @@ describeLive("trimHandler (live, RUN_LIVE=1)", () => {
   let childKey = "";
 
   beforeAll(async () => {
+    if (!supa) throw new Error("no supabase");
+
     const dir = await mkdtemp(join(tmpdir(), "det-trim-live-"));
     const clip = join(dir, "src.mp4");
     await genClip(clip, 8);
-
-    if (!supa) throw new Error("no supabase");
 
     const project = await supa
       .from("projects")
@@ -69,10 +78,7 @@ describeLive("trimHandler (live, RUN_LIVE=1)", () => {
     parentKey = `${projectId}/__det-trim-parent.mp4`;
     const upload = await supa.storage
       .from(BUCKETS.videos)
-      .upload(parentKey, await readFile(clip), {
-        upsert: true,
-        contentType: "video/mp4",
-      });
+      .upload(parentKey, await readFile(clip), { upsert: true, contentType: "video/mp4" });
     if (upload.error) throw upload.error;
 
     const parent = await supa
@@ -94,44 +100,40 @@ describeLive("trimHandler (live, RUN_LIVE=1)", () => {
 
   afterAll(async () => {
     if (!supa) return;
-    // Storage: best-effort clean-up (don't fail the suite on remove errors).
-    await supa.storage.from(BUCKETS.videos).remove([parentKey, childKey].filter(Boolean))
+    await supa.storage
+      .from(BUCKETS.videos)
+      .remove([parentKey, childKey].filter(Boolean))
       .catch(() => undefined);
-    // Cascade: projects → videos → jobs via FK ON DELETE CASCADE.
-    if (projectId) {
-      await supa.from("projects").delete().eq("id", projectId);
-    }
+    if (projectId) await supa.from("projects").delete().eq("id", projectId);
   }, 30_000);
 
-  it("produces a derived child video row with parent linkage and a streamable URL", async () => {
-    const result = await trimHandler(
+  it("creates a derived child row and streams the trimmed output", async () => {
+    const ctx = liveCtx(projectId);
+    const result = (await trimHandler(
       { video_id: parentId, start_s: 2, end_s: 5 },
-      { tool_name: "trim" },
-    );
-    childKey = result.video_url.replace(/.*\/videos\//, "").split("?")[0];
+      ctx,
+    )) as { video_id: string; parent_id: string; duration_s: number; video_url: string; storage_key: string };
 
     expect(result.parent_id).toBe(parentId);
     expect(result.duration_s).toBe(3);
     expect(result.video_url).toMatch(/^https?:\/\//);
 
-    const child = await loadVideo(result.video_id);
-    expect(child.parent_id).toBe(parentId);
-    expect(child.source_type).toBe("derived");
-    expect(Number(child.duration_s)).toBe(3);
+    const child = await getVideo(result.video_id);
+    expect(child).not.toBeNull();
+    expect(child?.parent_id).toBe(parentId);
+    expect(child?.source_type).toBe("derived");
+    expect(Number(child?.duration_s)).toBe(3);
 
     if (!supa) throw new Error("no supabase");
-    // Re-sign from the child's storage_key — independent proof the key is live.
-    const [, path] = child.storage_key!.split("/", 2);
+    const childObjectPath = child!.storage_key!.slice(BUCKETS.videos.length + 1);
+    childKey = childObjectPath;
     const signed = await supa.storage
       .from(BUCKETS.videos)
-      .createSignedUrl(child.storage_key!.slice(BUCKETS.videos.length + 1), SIGNED_URL_TTL_SECONDS.playback);
+      .createSignedUrl(childObjectPath, SIGNED_URL_TTL_SECONDS.playback);
     if (signed.error || !signed.data) throw signed.error ?? new Error("no sign");
-
     const res = await fetch(signed.data.signedUrl);
     expect(res.ok).toBe(true);
     const bytes = await res.arrayBuffer();
     expect(bytes.byteLength).toBeGreaterThan(0);
-    // Silence unused warning — `path` is used implicitly by slice above.
-    void path;
   }, 180_000);
 });
