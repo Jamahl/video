@@ -11,6 +11,10 @@ import {
 import { InMemoryJobsRepo } from "./jobs-repo";
 import type { LongJobMessage } from "./types";
 
+// Tests use zero backoff so the retry loop completes synchronously. The real
+// dispatcher ships with 1s / 4s backoff per PRD §11.
+const NO_BACKOFF = { retry: { backoffMs: [0, 0, 0], wait: async () => {} } };
+
 function makeCtx(repo: InMemoryJobsRepo) {
   const events: LongJobMessage[] = [];
   const ctx: DispatchContext = {
@@ -100,7 +104,7 @@ describe("dispatchTool — full lifecycle", () => {
     expect(stageEvents.map((e) => e.stage)).toEqual(["masking", "verifying"]);
   });
 
-  it("marks the job failed + surfaces error when the handler throws", async () => {
+  it("marks the job failed + surfaces error when the handler throws (retries disabled)", async () => {
     registerHandler("hello", {
       class: "deterministic",
       run: async (_args, ctx: HandlerContext) => {
@@ -109,10 +113,13 @@ describe("dispatchTool — full lifecycle", () => {
       },
     });
     const { ctx } = makeCtx(repo);
-    const res = await dispatchTool("hello", {}, ctx);
+    const res = await dispatchTool("hello", {}, ctx, {
+      retry: { maxRetries: 0 },
+    });
 
     expect(res.ok).toBe(false);
     expect(res.error).toBe("boom");
+    expect(res.retries).toBe(0);
 
     const row = repo.get(res.job_id)!;
     expect(row.status).toBe("failed");
@@ -125,16 +132,18 @@ describe("dispatchTool — full lifecycle", () => {
     ]);
   });
 
-  it("enforces the no-silent-stage rule: handler that never calls emitStage fails", async () => {
+  it("enforces the no-silent-stage rule: handler that never calls emitStage fails without retry", async () => {
     registerHandler("hello", {
       class: "deterministic",
       run: async () => ({ silent: true }),
     });
     const { ctx } = makeCtx(repo);
-    const res = await dispatchTool("hello", {}, ctx);
+    const res = await dispatchTool("hello", {}, ctx, NO_BACKOFF);
 
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/silent_stage_violation:hello/);
+    // silent_stage_violation is NOT retryable — attempt count stays 0.
+    expect(res.retries).toBe(0);
     const row = repo.get(res.job_id)!;
     expect(row.status).toBe("failed");
     // stage_logs_json captures started + failed (no stage event was emitted).
@@ -237,5 +246,167 @@ describe("default handler registry", () => {
     expect(res.result).toMatchObject({ echo: { name: "caveman" } });
     const row = repo.get(res.job_id)!;
     expect(row.status).toBe("succeeded");
+  });
+});
+
+describe("dispatchTool — retry loop (ORC-7, PRD §11)", () => {
+  it("retries up to 2 times on retryable throws, marks failed on the third attempt", async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    registerHandler("hello", {
+      class: "deterministic",
+      run: async (_args, ctx: HandlerContext) => {
+        calls++;
+        await ctx.emitStage("running");
+        // sam2_api_failed is a retryable PRD error mode.
+        throw new Error(`sam2_api_failed:attempt_${calls}`);
+      },
+    });
+    const { ctx } = makeCtx(repo);
+
+    const res = await dispatchTool("hello", {}, ctx, {
+      retry: {
+        maxRetries: 2,
+        backoffMs: [1_000, 4_000],
+        wait: async (ms) => {
+          waits.push(ms);
+        },
+      },
+    });
+
+    expect(res.ok).toBe(false);
+    expect(res.retries).toBe(2);
+    expect(res.error).toMatch(/^sam2_api_failed/);
+    expect(calls).toBe(3);
+    expect(waits).toEqual([1_000, 4_000]);
+
+    const row = repo.get(res.job_id)!;
+    expect(row.status).toBe("failed");
+    expect(row.retry_count).toBe(2);
+
+    // stage_logs_json records the full lifecycle:
+    //   started → stage → retrying → stage → retrying → stage → failed
+    expect(row.stage_logs_json.map((e) => e.event)).toEqual([
+      "started",
+      "stage",
+      "retrying",
+      "stage",
+      "retrying",
+      "stage",
+      "failed",
+    ]);
+
+    // Every retrying event carries backoff + retry_count metadata for the FE.
+    const retrying = row.stage_logs_json.filter((e) => e.event === "retrying");
+    expect(retrying).toHaveLength(2);
+    expect(retrying[0].payload).toMatchObject({
+      error_mode: "sam2_api_failed",
+      backoff_ms: 1_000,
+      retry_count: 1,
+    });
+    expect(retrying[1].payload).toMatchObject({
+      error_mode: "sam2_api_failed",
+      backoff_ms: 4_000,
+      retry_count: 2,
+    });
+
+    // Terminal failed event carries the rendered playbook line + error_mode.
+    const failed = row.stage_logs_json[row.stage_logs_json.length - 1];
+    expect(failed.payload).toMatchObject({
+      error_mode: "sam2_api_failed",
+    });
+    expect(res.playbook).toBeTruthy();
+  });
+
+  it("returns immediately with ok=true when a retry attempt succeeds", async () => {
+    let calls = 0;
+    registerHandler("hello", {
+      class: "deterministic",
+      run: async (_args, ctx: HandlerContext) => {
+        calls++;
+        await ctx.emitStage("running");
+        if (calls < 2) throw new Error("vace_failed:transient");
+        return { ok: true };
+      },
+    });
+    const { ctx } = makeCtx(repo);
+
+    const res = await dispatchTool("hello", {}, ctx, NO_BACKOFF);
+    expect(res.ok).toBe(true);
+    expect(res.retries).toBe(1);
+    expect(calls).toBe(2);
+    const row = repo.get(res.job_id)!;
+    expect(row.status).toBe("succeeded");
+    expect(row.retry_count).toBe(1);
+    // Each retry event between attempts preserves no-silent-stage per attempt.
+    const events = row.stage_logs_json.map((e) => e.event);
+    expect(events).toEqual([
+      "started",
+      "stage",
+      "retrying",
+      "stage",
+      "completed",
+    ]);
+  });
+
+  it("does NOT retry non-retryable errors (PRD §E.5 user/contract failures)", async () => {
+    let calls = 0;
+    registerHandler("hello", {
+      class: "deterministic",
+      run: async (_args, ctx: HandlerContext) => {
+        calls++;
+        await ctx.emitStage("running");
+        // object_not_found is a user-facing error per §E.5; no auto-retry.
+        throw new Error("object_not_found:red jacket");
+      },
+    });
+    const { ctx } = makeCtx(repo);
+
+    const res = await dispatchTool("hello", {}, ctx, NO_BACKOFF);
+    expect(res.ok).toBe(false);
+    expect(calls).toBe(1);
+    expect(res.retries).toBe(0);
+    expect(res.playbook).toContain("red jacket");
+    const row = repo.get(res.job_id)!;
+    expect(row.status).toBe("failed");
+    expect(row.retry_count).toBe(0);
+    expect(row.stage_logs_json.map((e) => e.event)).toEqual([
+      "started",
+      "stage",
+      "failed",
+    ]);
+  });
+
+  it("surfaces the §E.5 playbook line on pre-DB failures too (unknown tool)", async () => {
+    const { ctx } = makeCtx(repo);
+    const res = await dispatchTool("not_a_tool", {}, ctx, NO_BACKOFF);
+    expect(res.ok).toBe(false);
+    expect(res.playbook).toBeTruthy();
+    expect(res.retries).toBe(0);
+  });
+
+  it("aborts the retry loop on ctx.signal.abort without burning the remaining attempts", async () => {
+    const ac = new AbortController();
+    let calls = 0;
+    registerHandler("hello", {
+      class: "deterministic",
+      run: async (_args, ctx: HandlerContext) => {
+        calls++;
+        await ctx.emitStage("running");
+        if (calls === 1) ac.abort();
+        throw new Error("mask_failed:transient");
+      },
+    });
+    const ctx: DispatchContext = {
+      project_id: "p1",
+      video_id: "v1",
+      request_id: "r1",
+      signal: ac.signal,
+    };
+
+    const res = await dispatchTool("hello", {}, ctx, NO_BACKOFF);
+    expect(res.ok).toBe(false);
+    expect(calls).toBe(1);
+    expect(res.retries).toBe(0);
   });
 });
