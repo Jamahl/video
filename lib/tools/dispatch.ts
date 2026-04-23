@@ -1,24 +1,45 @@
 // Tool dispatcher. Single routing point between /api/chat and tool handlers.
 //
-// Contract (frozen at ORC-2 for the interface; handlers fleshed in ORC-3+):
-//   - Every tool call goes through dispatchTool.
-//   - Long-running handlers must emit LongJobMessage events via ctx.onEvent.
-//   - Sync handlers (fast intelligence / deterministic) return a DispatchResult
-//     directly; the dispatcher wraps it with started + completed for the log.
-//   - The dispatcher is tool-agnostic: the tool registry decides sync vs long.
+// Contract:
+//   - Every dispatchTool() call creates a jobs row (JobsRepo.create).
+//   - LongJobMessage events append to jobs.stage_logs_json.
+//   - jobs.status transitions on every lifecycle event (queued → running →
+//     handler-supplied stage → succeeded|failed).
+//   - Silent stage transitions are banned: every dispatch emits, in order,
+//     `started` → ≥1 `stage` → `completed|failed`. Handlers MUST call
+//     ctx.emitStage(...) at least once. Violation throws silent_stage_violation.
 //
-// ORC-2 ships the interface + a `hello` round-trip stub used by the /api/chat
-// smoke test. ORC-3 adds jobs-row creation + per-tool handler routing. ORC-4
-// plugs the LongToolHandler interface into Trigger.dev.
+// ORC-2 shipped the interface + a `hello` round-trip stub.
+// ORC-3 adds the JobsRepo lifecycle + real handler registry for every PRD tool.
+// ORC-4 will swap the generation/kard_editing handler stubs for Trigger.dev
+//        task invocations using the LongToolHandler interface exported below.
+// DB-4 will provide lib/repo/jobs.ts which replaces supabaseJobsRepo() via
+//      setJobsRepo().
 
+import type { Json } from "@/types/db";
 import { TOOLS, type ToolName } from "@/lib/tools/schemas";
-import type { LongJobMessage, ToolClass } from "@/lib/tools/types";
+import type {
+  JobStatus,
+  LongJobMessage,
+  ToolClass,
+} from "@/lib/tools/types";
+import {
+  repoJobsRepo,
+  type CreateJobInput,
+  type JobsRepo,
+  type StatusPatch,
+} from "@/lib/tools/jobs-repo";
+
+// ------------------------------------------------------------------------
+// Public types
+// ------------------------------------------------------------------------
 
 export type DispatchContext = {
   project_id: string;
   video_id?: string;
   request_id: string;
-  onEvent: (ev: LongJobMessage) => void;
+  /** Fan-out hook — dispatcher calls this after persisting each event. */
+  onEvent?: (ev: LongJobMessage) => void;
   signal?: AbortSignal;
 };
 
@@ -29,27 +50,72 @@ export type DispatchResult = {
   error?: string;
 };
 
-export type SyncHandler = (args: unknown, ctx: DispatchContext) => Promise<unknown>;
+export type StageOpts = {
+  pct?: number;
+  message?: string;
+  payload?: Record<string, unknown>;
+  /**
+   * Status to write on `jobs.status`. Defaults to the stage name when it's a
+   * valid JobStatus. Pass an explicit value when the stage string and the
+   * status should differ (e.g. mid-stage pct updates that keep status pinned).
+   */
+  status?: JobStatus;
+};
 
-type HandlerEntry = {
+export type HandlerContext = {
+  project_id: string;
+  video_id?: string;
+  request_id: string;
+  job_id: string;
+  signal?: AbortSignal;
+  /**
+   * Emit a stage event. Appends a LongJobMessage to stage_logs_json and
+   * updates jobs.status when `stage` is a JobStatus (or when `opts.status`
+   * is set). Must be called at least once per handler invocation.
+   */
+  emitStage: (stage: string, opts?: StageOpts) => Promise<void>;
+};
+
+export type HandlerFn = (args: unknown, ctx: HandlerContext) => Promise<unknown>;
+
+/**
+ * Shared interface for long-running, Trigger.dev-backed handlers. ORC-4
+ * implements a single long-job task that accepts these and routes to the
+ * per-tool implementation.
+ */
+export interface LongToolHandler {
+  name: ToolName;
+  run: (args: unknown, ctx: HandlerContext) => Promise<unknown>;
+}
+
+export type HandlerEntry = {
   class: ToolClass;
-  run: SyncHandler;
+  run: HandlerFn;
 };
 
-// Internal handler registry. ORC-3 replaces these stubs with real DET / GEN /
-// MASK / KARD handlers (or Trigger.dev task invocations for long tools).
-const HANDLERS: Partial<Record<ToolName | "hello", HandlerEntry>> = {
-  // `hello` is an ORC-only round-trip smoke handler — not a PRD tool, never
-  // exposed to the model via toOpenAIToolSchemas(). It exists so curl/tests can
-  // exercise the dispatcher without pulling in Replicate or Supabase.
-  hello: {
-    class: "deterministic",
-    run: async (args) => {
-      const echo = typeof args === "object" && args !== null ? args : { args };
-      return { echo, ts: new Date().toISOString() };
-    },
-  },
-};
+// ------------------------------------------------------------------------
+// Registries (swap points)
+// ------------------------------------------------------------------------
+
+const HANDLERS: Partial<Record<ToolName | "hello", HandlerEntry>> = {};
+
+let repoOverride: JobsRepo | null = null;
+let defaultRepo: JobsRepo | null = null;
+
+function resolveRepo(): JobsRepo {
+  if (repoOverride) return repoOverride;
+  if (!defaultRepo) defaultRepo = repoJobsRepo();
+  return defaultRepo;
+}
+
+/**
+ * Swap the JobsRepo. Default is a thin adapter over lib/repo/jobs.ts (DB-4).
+ * Tests inject InMemoryJobsRepo; handlers or harnesses could point at a
+ * fixture-backed implementation.
+ */
+export function setJobsRepo(repo: JobsRepo | null): void {
+  repoOverride = repo;
+}
 
 export function registerHandler(
   name: ToolName | "hello",
@@ -58,13 +124,45 @@ export function registerHandler(
   HANDLERS[name] = entry;
 }
 
-// Deterministic job_id for smoke tests when no DB is available. ORC-3 will
-// overwrite this with the jobs row UUID.
-function newJobId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
+export function clearHandlers(): void {
+  for (const k of Object.keys(HANDLERS)) {
+    delete HANDLERS[k as ToolName | "hello"];
   }
-  return `job_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function getHandler(name: string): HandlerEntry | undefined {
+  return HANDLERS[name as ToolName | "hello"];
+}
+
+// ------------------------------------------------------------------------
+// Dispatcher
+// ------------------------------------------------------------------------
+
+const JOB_STATUS_SET = new Set<JobStatus>([
+  "queued",
+  "running",
+  "masking",
+  "scene_graph",
+  "training_lora",
+  "keyframe",
+  "propagating",
+  "verifying",
+  "retrying",
+  "compositing",
+  "generating",
+  "downloading",
+  "transcribing",
+  "burning",
+  "succeeded",
+  "failed",
+]);
+
+function isJobStatus(s: string): s is JobStatus {
+  return JOB_STATUS_SET.has(s as JobStatus);
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
 }
 
 export async function dispatchTool(
@@ -73,75 +171,169 @@ export async function dispatchTool(
   ctx: DispatchContext,
 ): Promise<DispatchResult> {
   const handler = HANDLERS[name as ToolName | "hello"];
-  const job_id = newJobId();
 
+  // Unknown tool — surface without touching the DB. The model shouldn't be
+  // able to get here because tool schemas are served from the frozen registry;
+  // this guards the API against bad hand-crafted calls.
   if (!handler) {
-    const error = `no_handler_registered:${name}`;
-    ctx.onEvent({
-      job_id,
-      tool_name: name,
-      event: "failed",
-      message: error,
-      ts: new Date().toISOString(),
-    });
-    return { ok: false, job_id, error };
+    return {
+      ok: false,
+      job_id: "",
+      error: `no_handler_registered:${name}`,
+    };
   }
 
-  // Validate args against the frozen tool schema when this is a PRD tool. `hello`
-  // bypasses schema validation because it's an internal smoke handler.
+  // Validate against the frozen zod input schema for every PRD tool.
+  // `hello` is an internal smoke handler and skips validation.
+  let validatedArgs: unknown = args;
   if (name !== "hello") {
     const registry = TOOLS[name as ToolName];
     if (!registry) {
-      const error = `unknown_tool:${name}`;
-      ctx.onEvent({
-        job_id,
-        tool_name: name,
-        event: "failed",
-        message: error,
-        ts: new Date().toISOString(),
-      });
-      return { ok: false, job_id, error };
+      return {
+        ok: false,
+        job_id: "",
+        error: `unknown_tool:${name}`,
+      };
     }
     const parsed = registry.input.safeParse(args);
     if (!parsed.success) {
-      const error = `invalid_args:${parsed.error.issues.map((i) => i.path.join(".")).join(",")}`;
-      ctx.onEvent({
-        job_id,
-        tool_name: name,
-        event: "failed",
-        message: error,
-        ts: new Date().toISOString(),
-      });
-      return { ok: false, job_id, error };
+      return {
+        ok: false,
+        job_id: "",
+        error: `invalid_args:${parsed.error.issues
+          .map((i) => i.path.join("."))
+          .join(",")}`,
+      };
     }
-    args = parsed.data;
+    validatedArgs = parsed.data;
   }
 
-  ctx.onEvent({
+  const repo = resolveRepo();
+
+  // 1. Insert jobs row (status "queued").
+  const createInput: CreateJobInput = {
+    project_id: ctx.project_id,
+    video_id: ctx.video_id,
+    tool_name: name,
+    params_json: (validatedArgs ?? null) as Json,
+    status: "queued",
+  };
+  let job_id: string;
+  try {
+    const row = await repo.create(createInput);
+    job_id = row.id;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, job_id: "", error: `jobs_create_failed:${message}` };
+  }
+
+  const emit = async (ev: LongJobMessage): Promise<void> => {
+    try {
+      await repo.appendStageLog(job_id, ev);
+    } catch (err) {
+      // Stage logs are durable signal; swallow the write error into the event
+      // payload so the in-flight caller still sees the event and the HTTP
+      // response doesn't break on a transient DB blip.
+      ev = {
+        ...ev,
+        payload: {
+          ...(ev.payload ?? {}),
+          _append_error: err instanceof Error ? err.message : String(err),
+        },
+      };
+    }
+    ctx.onEvent?.(ev);
+  };
+
+  // 2. Started → status running. DB-4 auto-stamps started_at on first
+  //    transition out of "queued", so the dispatcher doesn't set it.
+  await emit({
     job_id,
     tool_name: name,
     event: "started",
-    ts: new Date().toISOString(),
+    ts: nowIso(),
   });
+  try {
+    await repo.updateStatus(job_id, "running");
+  } catch {
+    // Non-fatal: the row exists; status will be re-written on completion.
+  }
+
+  // 3. Handler runs. Wrap emitStage so every call updates status + log.
+  let stageCount = 0;
+  const handlerCtx: HandlerContext = {
+    project_id: ctx.project_id,
+    video_id: ctx.video_id,
+    request_id: ctx.request_id,
+    job_id,
+    signal: ctx.signal,
+    emitStage: async (stage, opts = {}) => {
+      stageCount++;
+      const ts = nowIso();
+      await emit({
+        job_id,
+        tool_name: name,
+        event: "stage",
+        stage,
+        pct: opts.pct,
+        message: opts.message,
+        payload: opts.payload,
+        ts,
+      });
+      const nextStatus = opts.status ?? (isJobStatus(stage) ? stage : "running");
+      try {
+        await repo.updateStatus(job_id, nextStatus);
+      } catch {
+        // non-fatal; status will settle on terminal transition.
+      }
+    },
+  };
 
   try {
-    const result = await handler.run(args, ctx);
-    ctx.onEvent({
+    const result = await handler.run(validatedArgs, handlerCtx);
+
+    if (stageCount === 0) {
+      throw new Error(`silent_stage_violation:${name}`);
+    }
+
+    // 4. Completed → status succeeded. DB-4 auto-stamps finished_at.
+    const patch: StatusPatch = {};
+    if (result && typeof result === "object") {
+      const r = result as Record<string, unknown>;
+      if (typeof r.video_url === "string") patch.output_url = r.video_url;
+      if (typeof r.download_url === "string") patch.output_url = r.download_url;
+      if (typeof r.video_id === "string") patch.output_video_id = r.video_id;
+      if (typeof r.verify_score === "number") patch.verify_score = r.verify_score;
+      if (typeof r.trigger_run_id === "string") patch.trigger_run_id = r.trigger_run_id;
+      if (typeof r.cogs_usd === "number") patch.cogs_usd = r.cogs_usd;
+    }
+    await emit({
       job_id,
       tool_name: name,
       event: "completed",
-      ts: new Date().toISOString(),
+      ts: nowIso(),
+      payload: result && typeof result === "object" ? (result as Record<string, unknown>) : undefined,
     });
+    try {
+      await repo.updateStatus(job_id, "succeeded", patch);
+    } catch {
+      // still surface the result to the caller
+    }
     return { ok: true, job_id, result };
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    ctx.onEvent({
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    await emit({
       job_id,
       tool_name: name,
       event: "failed",
-      message,
-      ts: new Date().toISOString(),
+      message: errorMessage,
+      ts: nowIso(),
     });
-    return { ok: false, job_id, error: message };
+    try {
+      await repo.updateStatus(job_id, "failed", { error: errorMessage });
+    } catch {
+      // swallow
+    }
+    return { ok: false, job_id, error: errorMessage };
   }
 }
