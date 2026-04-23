@@ -18,7 +18,8 @@
     "setup:worktrees": "bash scripts/setup-worktrees.sh",
     "intel:describe:fixtures": "bash scripts/intel/generate-describe-fixtures.sh",
     "intel:describe:accuracy": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/intel/describe-accuracy.ts",
-    "seed:fixtures": "NODE_OPTIONS='--conditions=react-server' tsx scripts/seed-fixtures.ts"
+    "seed:fixtures": "NODE_OPTIONS='--conditions=react-server' tsx scripts/seed-fixtures.ts",
+    "mask:week2-gate": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/mask/week2-gate.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

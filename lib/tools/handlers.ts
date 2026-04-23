@@ -24,6 +24,7 @@ import {
   type LongToolHandler,
 } from "@/lib/tools/dispatch";
 import { makeTriggerHandlerEntry } from "@/lib/tools/long-invoke";
+import { maskObjectHandler } from "@/lib/tools/handlers/mask-object";
 import type { ToolClass } from "@/lib/tools/types";
 import { generateVideoLongHandler } from "@/lib/tools/handlers/generate-video";
 import { registerDetHandlers } from "@/lib/det/handlers/register";
@@ -139,6 +140,11 @@ export function registerDefaultHandlers(force = false): void {
 
   // GEN track real implementations — replace the generation-class stubs.
   registerLongHandler(generateVideoLongHandler);
+  // Real MASK-4 handler overrides the mask_object stub once the module is loaded.
+  registerHandler("mask_object", {
+    class: TOOLS.mask_object.class,
+    run: maskObjectHandler,
+  });
 }
 
 // Eagerly register on module import so any server entry point (API route,
