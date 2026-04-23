@@ -1,7 +1,39 @@
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
+import { VideoPlayer, type MaskOverlay } from "@/components/video-player";
+import { SAMPLE_ASSETS } from "@/lib/fixtures/sample-assets";
+import { getSignedUrl, parseSupabaseUri, toSupabaseUri } from "@/lib/storage";
 
-export default function Home() {
+// Resolves a fixture's supabase:// URI to a signed playback URL via DB-3.
+// Force dynamic so each request signs a fresh URL.
+export const dynamic = "force-dynamic";
+
+// Synthetic mask demo so the overlay toggle has something to render before
+// MASK-4 wires real masks. Half-opacity green rectangle = "jacket" region.
+const DEMO_MASK_SVG = encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><rect x="32" y="38" width="36" height="40" rx="4" fill="#22c55e" fill-opacity="0.55"/></svg>`,
+);
+const DEMO_MASK: MaskOverlay = {
+  src: `data:image/svg+xml;utf8,${DEMO_MASK_SVG}`,
+  visible: true,
+  opacity: 0.7,
+};
+
+async function resolveSamplePlaybackUrl(): Promise<string | null> {
+  const sample = SAMPLE_ASSETS[0];
+  const uri = toSupabaseUri(sample.bucket, sample.object_path);
+  const parsed = parseSupabaseUri(uri);
+  if (!parsed) return null;
+  try {
+    return await getSignedUrl(parsed.bucket, parsed.path);
+  } catch {
+    // Fixture not seeded yet (DB-3 ships helpers; seeding is a follow-up).
+    return null;
+  }
+}
+
+export default async function Home() {
+  const src = await resolveSamplePlaybackUrl();
   return (
     <div
       className="grid h-dvh w-screen grid-rows-[auto_minmax(0,1fr)_minmax(240px,38%)] bg-background text-foreground"
@@ -21,9 +53,12 @@ export default function Home() {
           className="flex min-h-0 items-center justify-center bg-zinc-950 p-6"
           data-region="player"
         >
-          <div className="flex aspect-video w-full max-w-3xl items-center justify-center rounded-md border border-border/40 bg-black text-xs text-zinc-500">
-            Player slot (FE-2)
-          </div>
+          <VideoPlayer
+            src={src}
+            maskOverlay={DEMO_MASK}
+            className="max-w-3xl"
+            emptyLabel="No video loaded — seed fixtures bucket to preview SAMPLE_ASSETS."
+          />
         </section>
 
         <aside
