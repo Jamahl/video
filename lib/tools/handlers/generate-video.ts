@@ -1,0 +1,305 @@
+// generate_video handler (GEN-1..4).
+//
+// PRD §E.2 generation tool + §16 COGS tracking. Handler is pure: it takes
+// input + `LongToolContext` (ORC-4 provides `emit`, `job_id`, `project_id`),
+// runs the Replicate model, uploads to Supabase Storage, persists a `videos`
+// row, and returns the tool result the orchestrator reports back to GPT.
+//
+// Stages (PRD §E.2 / §E.4): started → queued → generating(pct) → downloading → completed.
+
+import "server-only";
+import type { z } from "zod";
+import { BUCKETS } from "@/lib/clients/supabase";
+import { getSignedUrl, uploadObject } from "@/lib/storage";
+import { generateVideoInput } from "@/lib/tools/schemas";
+import type { LongToolHandler } from "@/lib/tools/handler-types";
+import {
+  runPrediction,
+  type RunPredictionFn,
+  ReplicateRunError,
+} from "@/lib/tools/providers/replicate-run";
+import {
+  MODEL_PINS,
+  actualCostUsd,
+  projectedCostUsd,
+  type ReplicateModelPin,
+} from "@/lib/tools/providers/replicate-models";
+import { insertVideo } from "@/lib/repo/videos";
+
+export type GenerateVideoInput = z.infer<typeof generateVideoInput>;
+
+export type GenerateVideoOutput = {
+  video_id: string;
+  video_url: string;
+  thumb_url: string | null;
+  cogs_usd: number;
+  model: string;
+  replicate_prediction_id: string;
+  storage_key: string;
+  supabase_uri: string;
+  elapsed_ms: number;
+};
+
+export type GenerateVideoDeps = {
+  runPrediction?: RunPredictionFn;
+  fetch?: typeof fetch;
+  maxCostUsdPerVideo?: number; // GEN-3 cost guard
+};
+
+// Per-prediction wall-clock budget. Used for pct estimation only — not a kill timer.
+const BUDGET_MS_BY_MODEL: Record<string, number> = {
+  "wan-2.2": 180_000,
+  "kling-2.1": 240_000,
+  "veo-3": 240_000,
+};
+
+// Default per-video cost ceiling (GEN-3). Applies to premium tiers; overridable.
+const DEFAULT_MAX_COST_USD = 5;
+
+export function makeGenerateVideoHandler(
+  deps: GenerateVideoDeps = {},
+): LongToolHandler<GenerateVideoInput, GenerateVideoOutput> {
+  const run = deps.runPrediction ?? runPrediction;
+  const fetchFn = deps.fetch ?? fetch;
+  const maxCostUsd = deps.maxCostUsdPerVideo ?? DEFAULT_MAX_COST_USD;
+
+  return async (input, ctx) => {
+    const started = Date.now();
+    const parsed = generateVideoInput.parse(input);
+
+    const pin = pickModel(parsed);
+    const budgetMs = BUDGET_MS_BY_MODEL[parsed.model] ?? 180_000;
+
+    // Cost guard: upper-bound projected cost before we spend a cent.
+    const projectedCost = projectedCostUsd(pin, parsed.duration_s);
+    if (projectedCost > maxCostUsd) {
+      throw new Error(
+        `cost_guard_exceeded: ${parsed.model} @ ${parsed.duration_s}s ≈ $${projectedCost.toFixed(2)} > cap $${maxCostUsd.toFixed(2)}`,
+      );
+    }
+
+    await ctx.emit({
+      event: "started",
+      message: `Generating with ${pin.name}.`,
+      payload: {
+        model: parsed.model,
+        replicate_slug: pin.slug,
+        replicate_version: pin.version,
+        projected_cost_usd: projectedCost,
+      },
+    });
+
+    await ctx.emit({ event: "stage", stage: "queued", message: "Queued on Replicate." });
+
+    const replicateInput = buildReplicateInput(parsed, pin);
+
+    const prediction = await run({
+      version: pin.version,
+      input: replicateInput,
+      budgetMs,
+      signal: ctx.signal,
+      onProgress: async ({ id, pct, status }) => {
+        if (status === "starting") return; // still queued — avoid emitting "generating" yet
+        await ctx.emit({
+          event: "progress",
+          stage: "generating",
+          pct,
+          payload: { replicate_prediction_id: id },
+        });
+      },
+    }).catch((err) => {
+      throw mapReplicateError(err);
+    });
+
+    await ctx.emit({
+      event: "stage",
+      stage: "downloading",
+      message: "Downloading output.",
+    });
+
+    const sourceUrl = extractOutputUrl(prediction.output);
+    const bytes = await downloadBytes(sourceUrl, fetchFn);
+
+    const objectPath = `generated/${ctx.job_id}/${cryptoSlug()}.mp4`;
+    const upload = await uploadObject(BUCKETS.videos, objectPath, bytes, {
+      contentType: "video/mp4",
+    });
+    const signedUrl = await getSignedUrl(BUCKETS.videos, upload.path);
+
+    const videoRow = await insertVideo({
+      project_id: ctx.project_id,
+      source_type: "generated",
+      storage_key: upload.storageKey,
+      video_url: signedUrl,
+      prompt: parsed.prompt,
+      aspect_ratio: parsed.aspect_ratio,
+      duration_s: parsed.duration_s,
+    });
+
+    const predictSeconds =
+      typeof prediction.metrics?.predict_time === "number"
+        ? (prediction.metrics.predict_time as number)
+        : parsed.duration_s;
+    const cogsUsd = round2(
+      actualCostUsd(pin, {
+        duration_s: parsed.duration_s,
+        predict_time_s: predictSeconds,
+      }),
+    );
+    const elapsedMs = Date.now() - started;
+
+    const result: GenerateVideoOutput = {
+      video_id: videoRow.id,
+      video_url: signedUrl,
+      thumb_url: null,
+      cogs_usd: cogsUsd,
+      model: parsed.model,
+      replicate_prediction_id: prediction.id,
+      storage_key: upload.storageKey,
+      supabase_uri: upload.supabaseUri,
+      elapsed_ms: elapsedMs,
+    };
+
+    await ctx.emit({
+      event: "completed",
+      stage: "completed",
+      pct: 100,
+      payload: {
+        ...result,
+        replicate_metrics: prediction.metrics ?? null,
+      },
+    });
+
+    return result;
+  };
+}
+
+export const generateVideoHandler = makeGenerateVideoHandler();
+
+function pickModel(p: GenerateVideoInput): ReplicateModelPin {
+  // i2v when a reference image is provided on Wan (GEN-4).
+  if (p.model === "wan-2.2" && p.reference_image_url) {
+    return MODEL_PINS["wan-2.2-i2v"];
+  }
+  return MODEL_PINS[p.model];
+}
+
+function buildReplicateInput(
+  p: GenerateVideoInput,
+  pin: ReplicateModelPin,
+): Record<string, unknown> {
+  switch (pin.slug) {
+    case "wan-video/wan-2.2-t2v-fast": {
+      const { fps, num_frames } = wanFrameBudget(p.duration_s);
+      return {
+        prompt: p.prompt,
+        aspect_ratio: p.aspect_ratio,
+        num_frames,
+        frames_per_second: fps,
+        go_fast: true,
+        interpolate_output: true,
+        resolution: "480p",
+      };
+    }
+    case "wan-video/wan-2.2-i2v-fast": {
+      if (!p.reference_image_url) {
+        throw new Error("wan-2.2-i2v requires reference_image_url");
+      }
+      const { fps, num_frames } = wanFrameBudget(p.duration_s);
+      return {
+        prompt: p.prompt,
+        image: p.reference_image_url,
+        num_frames,
+        frames_per_second: fps,
+        go_fast: true,
+        interpolate_output: true,
+        resolution: "480p",
+      };
+    }
+    case "kwaivgi/kling-v2.1": {
+      if (!p.reference_image_url) {
+        throw new Error("kling-2.1 requires reference_image_url (start_image)");
+      }
+      return {
+        prompt: p.prompt,
+        start_image: p.reference_image_url,
+        duration: clamp(p.duration_s, 5, 10),
+        mode: "standard",
+      };
+    }
+    case "google/veo-3-fast": {
+      return {
+        prompt: p.prompt,
+        duration: clamp(p.duration_s, 4, 8),
+        aspect_ratio: p.aspect_ratio,
+        resolution: "1080p",
+        generate_audio: true,
+        ...(p.reference_image_url ? { image: p.reference_image_url } : {}),
+      };
+    }
+    default:
+      throw new Error(`unknown model slug: ${pin.slug}`);
+  }
+}
+
+function extractOutputUrl(output: unknown): string {
+  if (typeof output === "string") return output;
+  if (Array.isArray(output) && typeof output[0] === "string") return output[0];
+  if (output && typeof output === "object" && "url" in output) {
+    const value = (output as { url: unknown }).url;
+    if (typeof value === "string") return value;
+    if (typeof value === "function") {
+      const got = (value as () => unknown)();
+      if (typeof got === "string") return got;
+    }
+  }
+  throw new Error(`unexpected_replicate_output: ${JSON.stringify(output).slice(0, 200)}`);
+}
+
+async function downloadBytes(url: string, fetchFn: typeof fetch): Promise<Uint8Array> {
+  const res = await fetchFn(url);
+  if (!res.ok) throw new Error(`download_failed: ${res.status} ${res.statusText}`);
+  const buf = await res.arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+function mapReplicateError(err: unknown): Error {
+  if (err instanceof ReplicateRunError) {
+    const msg = err.message.toLowerCase();
+    if (msg.includes("rate") || msg.includes("429")) {
+      return new Error(`replicate_rate_limit: ${err.message}`);
+    }
+    if (msg.includes("nsfw") || msg.includes("safety") || msg.includes("policy")) {
+      return new Error(`content_policy_block: ${err.message}`);
+    }
+    if (msg.includes("cold") || msg.includes("timeout") || msg.includes("boot")) {
+      return new Error(`model_cold_start_timeout: ${err.message}`);
+    }
+    return err;
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, n));
+}
+
+// Wan 2.2 t2v/i2v fast hard-caps num_frames at 121. For 10 s output we pick
+// a lower base fps and let `interpolate_output=true` carry the delivered
+// clip up to 30 fps. Minimum fps kept at 8 to avoid perceptible base judder.
+function wanFrameBudget(duration_s: number): { fps: number; num_frames: number } {
+  const MAX_FRAMES = 121;
+  const MIN_FRAMES = 41;
+  const fps = clamp(Math.floor(MAX_FRAMES / Math.max(1, duration_s)), 8, 16);
+  const num_frames = clamp(Math.round(duration_s * fps), MIN_FRAMES, MAX_FRAMES);
+  return { fps, num_frames };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function cryptoSlug(): string {
+  // crypto.randomUUID is available in modern Node and edge runtimes.
+  return crypto.randomUUID();
+}

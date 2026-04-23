@@ -1,16 +1,9 @@
 import "server-only";
-import type { Json } from "@/types/db";
+import type { Json, TablesInsert } from "@/types/db";
 import { supabaseServer, BUCKETS } from "@/lib/clients/supabase";
 import { signStorageKey } from "@/lib/storage";
 
-// VideosRepo — thin stub owned by INTEL until DB-4 lands a real repo layer.
-// INTEL handlers depend on the interface, not the implementation, so DB-4
-// can swap in the full version (transactions, version tree helpers, etc.)
-// without churning tool code.
-//
-// DB-4 replacement contract: ship a VideosRepo that honours the same
-// method surface. Extending with new methods is fine; renaming or
-// changing semantics requires a handoff.
+export type VideoSourceType = "generated" | "upload" | "edited";
 
 export type VideoRow = {
   id: string;
@@ -20,6 +13,7 @@ export type VideoRow = {
   duration_s: number | null;
   aspect_ratio: string | null;
   source_type: string;
+  thumb_url: string | null;
   shot_metadata_json: Json;
 };
 
@@ -29,29 +23,15 @@ export type ShotMetadataCacheEntry = {
   payload: Json;
 };
 
-// shot_metadata_json is a jsonb blob owned by multiple intelligence tools.
-// We namespace tool cache under `cache.<hash>` so tools don't collide, and
-// leave sibling keys for future consumers (scene graphs etc.).
 export type ShotMetadataJson = {
   cache?: Record<string, ShotMetadataCacheEntry>;
   [k: string]: unknown;
 };
 
 export interface VideosRepo {
-  /** Fetch a single video row by id. Throws `video_not_found` if missing. */
   getById(video_id: string): Promise<VideoRow>;
-  /**
-   * Resolve a short-lived signed URL for playback. Uses `storage_key` when
-   * present; falls back to `video_url` for externally hosted outputs.
-   */
   getPlaybackUrl(video: VideoRow): Promise<string>;
-  /** Read a cache entry for an intelligence-tool request hash. */
   readShotMetadataCache(video: VideoRow, hash: string): ShotMetadataCacheEntry | undefined;
-  /**
-   * Merge a cache entry into `videos.shot_metadata_json.cache`. Append-only
-   * per frozen jobs-log conventions — existing entries for other hashes
-   * are preserved.
-   */
   writeShotMetadataCache(video_id: string, hash: string, payload: Json): Promise<void>;
 }
 
@@ -69,7 +49,7 @@ class SupabaseVideosRepo implements VideosRepo {
     const { data, error } = await sb
       .from("videos")
       .select(
-        "id, project_id, video_url, storage_key, duration_s, aspect_ratio, source_type, shot_metadata_json",
+        "id, project_id, video_url, storage_key, duration_s, aspect_ratio, source_type, thumb_url, shot_metadata_json",
       )
       .eq("id", video_id)
       .single();
@@ -84,7 +64,6 @@ class SupabaseVideosRepo implements VideosRepo {
       try {
         return await signStorageKey(video.storage_key);
       } catch (err) {
-        // Fall back to video_url below if both are available.
         if (!video.video_url) {
           throw new IntelError(
             "video_not_found",
@@ -141,13 +120,8 @@ export function defaultVideosRepo(): VideosRepo {
   return cached;
 }
 
-// Re-export the bucket constant that INTEL handlers use to decide where
-// to route auxiliary assets (thumbnails, etc.). Kept here so tool code has
-// a single import for "anything video-repo adjacent".
 export { BUCKETS };
 
-// Convenience helpers surfaced for consumers that only need the lightweight
-// bits (mostly tests).
 export async function getVideo(video_id: string): Promise<VideoRow> {
   return defaultVideosRepo().getById(video_id);
 }
@@ -162,6 +136,41 @@ export async function writeShotMetadataCache(
   payload: Json,
 ): Promise<void> {
   return defaultVideosRepo().writeShotMetadataCache(video_id, hash, payload);
+}
+
+// GEN-1 interface — insertVideo used by generate_video handler.
+export type InsertVideoArgs = {
+  project_id: string;
+  source_type: VideoSourceType;
+  storage_key: string;
+  video_url?: string | null;
+  thumb_url?: string | null;
+  prompt?: string | null;
+  aspect_ratio?: string | null;
+  duration_s?: number | null;
+  parent_id?: string | null;
+};
+
+export async function insertVideo(args: InsertVideoArgs): Promise<VideoRow> {
+  const supabase = supabaseServer();
+  const insert: TablesInsert<"videos"> = {
+    project_id: args.project_id,
+    source_type: args.source_type,
+    storage_key: args.storage_key,
+    video_url: args.video_url ?? null,
+    thumb_url: args.thumb_url ?? null,
+    prompt: args.prompt ?? null,
+    aspect_ratio: args.aspect_ratio ?? null,
+    duration_s: args.duration_s ?? null,
+    parent_id: args.parent_id ?? null,
+  };
+  const { data, error } = await supabase
+    .from("videos")
+    .insert(insert)
+    .select("id, project_id, source_type, storage_key, video_url, thumb_url, duration_s, aspect_ratio, shot_metadata_json")
+    .single();
+  if (error) throw new Error(`insertVideo failed: ${error.message}`);
+  return data as VideoRow;
 }
 
 export class IntelError extends Error {
