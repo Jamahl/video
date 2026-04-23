@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "smoke:clients": "tsx scripts/smoke-clients.ts",
     "demo:gen1": "NODE_OPTIONS='--conditions=react-server' tsx scripts/demo-gen1.ts",
+    "demo:gen4": "NODE_OPTIONS='--conditions=react-server' tsx scripts/demo-gen4.ts",
     "eval:lora": "NODE_OPTIONS='--conditions=react-server' tsx scripts/eval-lora-latency.ts",
     "gen:db-types": "tsx scripts/gen-db-types.ts",
     "setup:worktrees": "bash scripts/setup-worktrees.sh",

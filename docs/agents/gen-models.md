@@ -37,6 +37,31 @@ Rough per-tier spend (tune from Replicate billing in EVAL-4):
 - `kling-2.1` (Master) @ 5 s ≈ **$1.40** (10 s ≈ **$2.80**)
 - `veo-3-fast` @ 8 s ≈ **$3.20**
 
+## GEN-4 — i2v smoke results (2026-04-23)
+
+`RUN_LIVE=1 pnpm demo:gen4` runs three reference images through Wan 2.2
+i2v and asserts each returns a signed `video_url` that HEADs 200 with
+`duration_s > 0`.
+
+| Case | Reference image | Elapsed | Duration | COGS | HEAD |
+|------|-----------------|--------:|---------:|-----:|-----:|
+| `dog-portrait` | `picsum.photos/id/237/512/912` | 85.8 s | 5.06 s | $0.23 | 200 |
+| `mountain-landscape` | `picsum.photos/id/1011/512/912` | 70.0 s | 5.06 s | $0.15 | 200 |
+| `urban-street` | `picsum.photos/id/1084/512/912` | 85.0 s | 5.06 s | $0.15 | 200 |
+
+Result: **3/3 pass**. Handler routes to the `wan-2.2-i2v-fast` pin the
+moment `reference_image_url` is supplied with `model='wan-2.2'`; each run
+downloaded its MP4, uploaded to the `videos` bucket, and persisted a
+`videos` row with `source_type='generated'`. Visible-conditioning check
+on the three output clips is still human-in-the-loop — run the script,
+open the three printed URLs.
+
+Replicate note: low-credit accounts (`< $5`) are throttled to 6 req/min
+with burst 1. The smoke spaces each call 12 s apart and the runner at
+`lib/tools/providers/replicate-run.ts` honors `retry_after` on 429s with
+exponential backoff (4 attempts) so the handler never surfaces a raw
+rate-limit error when it can wait it out.
+
 ## GEN-3 — Veo 3 Vertex gating
 
 The boss's direction for GEN-3 treats Veo 3 as a **Google Vertex AI**
@@ -73,7 +98,9 @@ respect the GEN-3 direction.
 - Kling accepts `duration ∈ {5, 10}` and `aspect_ratio ∈ {16:9, 9:16, 1:1}`.
   The handler snaps: `duration_s ≥ 8 → 10` else `5`; `4:5 → 9:16`. Callers
   get no error for an off-grid aspect ratio — just the nearest legal one.
-- Wan 2.2 t2v-fast caps `num_frames` around 81 for best-quality output; the
-  handler clamps `num_frames = round(duration_s * 16)` into `[41, 161]` and
-  leaves `interpolate_output=true` so the delivered clip plays back at 30 FPS.
+- Wan 2.2 fast pins (t2v and i2v) require `81 ≤ num_frames ≤ 121` and
+  `fps ∈ [8, 16]`. Minimum deliverable clip length is therefore `81/16 ≈
+  5.06 s` — `duration_s` below that is rounded up. Handler emits
+  `interpolate_output=true` so the delivered MP4 plays at 30 FPS regardless
+  of the base frame count.
 - Veo 3 caps `duration` at 8 s on Replicate.
