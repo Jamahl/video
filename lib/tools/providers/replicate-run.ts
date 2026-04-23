@@ -61,7 +61,10 @@ export const runPrediction: RunPredictionFn = async ({
   const client = replicate();
   const started = Date.now();
 
-  let prediction = await client.predictions.create({ version, input });
+  let prediction = await createWithRateLimitRetry(
+    () => client.predictions.create({ version, input }),
+    signal,
+  );
   let lastPct = 0;
 
   while (!TERMINAL.includes(prediction.status as PredictionStatus)) {
@@ -157,6 +160,49 @@ export class ReplicateRunError extends Error {
     this.status = status;
     this.predictionId = predictionId;
   }
+}
+
+// Replicate throttles accounts with < $5 credit to 6 req/min + burst 1.
+// Honor `retry_after` from the 429 body (Replicate surfaces it directly
+// on the error JSON) so the whole pipeline doesn't eat the failure.
+async function createWithRateLimitRetry<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal,
+  maxAttempts = 4,
+): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      const status = getErrorStatus(err);
+      if (status !== 429) throw err;
+      const retryAfter = getRetryAfterSeconds(err);
+      const waitMs = (retryAfter ?? Math.min(30, 2 ** attempt)) * 1000 + 500;
+      await sleep(waitMs, signal);
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+function getErrorStatus(err: unknown): number | null {
+  if (!err || typeof err !== "object") return null;
+  const anyErr = err as Record<string, unknown>;
+  const response = anyErr.response as Record<string, unknown> | undefined;
+  const status = response?.status;
+  return typeof status === "number" ? status : null;
+}
+
+function getRetryAfterSeconds(err: unknown): number | null {
+  if (!err || typeof err !== "object") return null;
+  const message = (err as { message?: unknown }).message;
+  if (typeof message !== "string") return null;
+  const m = /"retry_after"\s*:\s*(\d+)/.exec(message);
+  if (m) return Number(m[1]);
+  const m2 = /retry.?after[^0-9]+(\d+)/i.exec(message);
+  if (m2) return Number(m2[1]);
+  return null;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

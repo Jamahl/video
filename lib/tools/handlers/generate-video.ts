@@ -36,6 +36,7 @@ export type GenerateVideoOutput = {
   video_id: string;
   video_url: string;
   thumb_url: string | null;
+  duration_s: number;
   cogs_usd: number;
   model: string;
   replicate_prediction_id: string;
@@ -171,6 +172,7 @@ export function makeGenerateVideoHandler(
       video_id: videoRow.id,
       video_url: signedUrl,
       thumb_url: null,
+      duration_s: deliveredDurationS,
       cogs_usd: cogsUsd,
       model: parsed.model,
       replicate_prediction_id: prediction.id,
@@ -347,8 +349,11 @@ function klingAspect(requested: string): "16:9" | "9:16" | "1:1" {
 // a lower base fps and let `interpolate_output=true` carry the delivered
 // clip up to 30 fps. Minimum fps kept at 8 to avoid perceptible base judder.
 function wanFrameBudget(duration_s: number): { fps: number; num_frames: number } {
+  // Wan 2.2 fast pins require 81 ≤ num_frames ≤ 121 and fps ∈ [8, 16].
+  // Minimum deliverable duration is therefore 81/16 ≈ 5.06 s — shorter
+  // user requests are rounded up to that floor.
   const MAX_FRAMES = 121;
-  const MIN_FRAMES = 41;
+  const MIN_FRAMES = 81;
   const fps = clamp(Math.floor(MAX_FRAMES / Math.max(1, duration_s)), 8, 16);
   const num_frames = clamp(Math.round(duration_s * fps), MIN_FRAMES, MAX_FRAMES);
   return { fps, num_frames };
