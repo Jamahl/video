@@ -8,6 +8,7 @@ import { runChatLoop } from "@/lib/chat/loop";
 import { toOpenAIToolSchemas } from "@/lib/tools/schemas";
 import { systemPrompt } from "@/prompts/system";
 import type { DispatchContext } from "@/lib/tools/dispatch";
+import "@/lib/tools/handlers"; // side-effect: registerDefaultHandlers()
 import { withRequestId } from "@/lib/log";
 
 export const runtime = "nodejs";

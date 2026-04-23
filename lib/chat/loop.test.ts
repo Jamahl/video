@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type {
   ChatCompletionChunk,
   ChatCompletionCreateParams,
@@ -6,7 +6,14 @@ import type {
 
 import { runChatLoop } from "./loop";
 import type { SSEEvent } from "./sse";
-import type { DispatchContext } from "@/lib/tools/dispatch";
+import {
+  clearHandlers,
+  registerHandler,
+  setJobsRepo,
+  type DispatchContext,
+  type HandlerContext,
+} from "@/lib/tools/dispatch";
+import { InMemoryJobsRepo } from "@/lib/tools/jobs-repo";
 import type { LongJobMessage } from "@/lib/tools/types";
 
 type RecordedCall = {
@@ -74,6 +81,19 @@ function makeDispatchCtx() {
   };
   return { ctx, jobEvents };
 }
+
+beforeEach(() => {
+  setJobsRepo(new InMemoryJobsRepo());
+  clearHandlers();
+  registerHandler("hello", {
+    class: "deterministic",
+    run: async (args, ctx: HandlerContext) => {
+      await ctx.emitStage("running");
+      const echo = typeof args === "object" && args !== null ? args : { args };
+      return { echo };
+    },
+  });
+});
 
 describe("runChatLoop", () => {
   it("streams content tokens, emits message + done when model finishes without tool calls", async () => {
@@ -170,8 +190,12 @@ describe("runChatLoop", () => {
     const toolResult = sent.find((e) => e.type === "tool_result");
     expect(toolResult).toMatchObject({ name: "hello", ok: true });
 
-    // Dispatch emitted started + completed LongJobMessage events.
-    expect(jobEvents.map((e) => e.event)).toEqual(["started", "completed"]);
+    // Dispatch emitted started → stage → completed LongJobMessage events.
+    expect(jobEvents.map((e) => e.event)).toEqual([
+      "started",
+      "stage",
+      "completed",
+    ]);
 
     // Turn 2 sees the tool output appended — this is the round-trip contract.
     expect(calls).toHaveLength(2);
