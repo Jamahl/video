@@ -1,0 +1,70 @@
+{
+  "notes": [
+    "Week-2 gate input set for MASK-4.",
+    "Pass criterion: >=8/10 clips produce a non-empty mask (pipeline succeeds + RVM matte >4KB).",
+    "URLs are public Replicate CDN default-example outputs, stable at time of writing.",
+    "Prompts are chosen to bias Florence-2 grounding toward a high-probability object."
+  ],
+  "clips": [
+    {
+      "id": "01_butter",
+      "video_url": "https://replicate.delivery/pbxt/HqiGGuuwynO7sCHpcQdYQsIf04NotwOrDdbhBf4M6Pou6MGg/butter.mp4",
+      "object_description": "hand",
+      "label": "RVM sample — a hand spreading butter on bread"
+    },
+    {
+      "id": "02_mammoth",
+      "video_url": "https://replicate.delivery/pbxt/LpLOdVyL2oJaitdfNvGpMvJI0cqfmrGKrclST5AmbNUN4LaV/wooly_mammoth.mp4",
+      "object_description": "elephant",
+      "label": "depth-any-video sample — animated wooly mammoth"
+    },
+    {
+      "id": "03_bees",
+      "video_url": "https://replicate.delivery/pbxt/iGyFurounuZkAFqPL7Rjq5bzL9WdE7AhUfdXmKlvEnroHTpJA/output_video.mp4",
+      "object_description": "flower",
+      "label": "sam-2-video default output — bees on a flower cluster"
+    },
+    {
+      "id": "04_hunyuan",
+      "video_url": "https://replicate.delivery/xezq/LWCE40Sd0p46AFKaeeqLckTtEoCe9ERt71OwABwCNN77q6QoA/output_49895.mp4",
+      "object_description": "person",
+      "label": "hunyuan-video default output"
+    },
+    {
+      "id": "05_v2f_out",
+      "video_url": "https://replicate.delivery/pbxt/IyGrnQFpUDNQDt0Frbw6vRUTGqHjjYygsss9h1X7pmCmlh2I/output.mp4",
+      "object_description": "clouds",
+      "label": "fofr/video-to-frames sample output"
+    },
+    {
+      "id": "06_mochi",
+      "video_url": "https://replicate.delivery/xezq/AF0YFy7wRq4YOJC20hGKxkN7Q0y7opcXkQdfx3mG21Df2Y2TA/output.mp4",
+      "object_description": "person",
+      "label": "mochi-1 default output"
+    },
+    {
+      "id": "07_wan_t2v",
+      "video_url": "https://replicate.delivery/xezq/PNTe7b9VBLxFPKB35GDhzrMYaph7WKspkexwtxeRPxJqfuXUB/output.mp4",
+      "object_description": "person",
+      "label": "wan-2.2-t2v-fast default output"
+    },
+    {
+      "id": "08_wan_i2v",
+      "video_url": "https://replicate.delivery/xezq/FFBRE9C0J85HAJDLBHxQYMXwdt0WUZnlADnbOqxiM8pTI8VF/output_30fps.mp4",
+      "object_description": "person",
+      "label": "wan-2.2-i2v-fast default output"
+    },
+    {
+      "id": "09_kling",
+      "video_url": "https://replicate.delivery/xezq/yitkxodvCK7eJK9BFufsMBaHIfnHgJhlNNIiaQi8g8QebGiTB/tmpby0sgn7w.mp4",
+      "object_description": "person",
+      "label": "kling-v2.1 default output"
+    },
+    {
+      "id": "10_seedance",
+      "video_url": "https://replicate.delivery/xezq/ClgDLn4vlLosCtQeNCBMfAFxFefS9CwjWr6XkppFrQ2saYoTB/tmp4csnp1gw.mp4",
+      "object_description": "person",
+      "label": "seedance-1-pro default output"
+    }
+  ]
+}

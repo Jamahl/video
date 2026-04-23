@@ -18,6 +18,7 @@ import {
   type HandlerEntry,
   type HandlerFn,
 } from "@/lib/tools/dispatch";
+import { maskObjectHandler } from "@/lib/tools/handlers/mask-object";
 import type { ToolClass } from "@/lib/tools/types";
 
 // ----- Stage suggestions per tool (used for the default first emitStage) -----
@@ -102,6 +103,12 @@ export function registerDefaultHandlers(force = false): void {
     const klass = TOOLS[name].class;
     registerHandler(name, makeNotImplementedStub(name, klass));
   }
+
+  // Real MASK-4 handler overrides the mask_object stub once the module is loaded.
+  registerHandler("mask_object", {
+    class: TOOLS.mask_object.class,
+    run: maskObjectHandler,
+  });
 }
 
 // Eagerly register on module import so any server entry point (API route,
