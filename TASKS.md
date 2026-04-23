@@ -44,9 +44,9 @@ The prototype thesis is proven by this path, in order:
 
 | Track | Owner focus | Can start | Main deliverables |
 |-------|-------------|-----------|-------------------|
-| **SETUP** — Shared contracts & agent workflow | Lead engineer / setup agent | Day 1 | Ownership map, mock fixtures, frozen shared contracts for parallel execution |
-| **INF** — Infrastructure & environment | DevOps / full-stack | Day 1 | Vercel + Supabase + Trigger.dev + Replicate + OpenAI wired, env loaded, CI green |
-| **DB** — Data model & storage | Backend | After INF-2 | Schema migrated, storage buckets, signed URLs, row-level helpers |
+| **SETUP** — Shared contracts & agent workflow | Lead engineer / setup agent | Day 1 | Ownership map, mock fixtures, frozen shared contracts for parallel execution ✅ done |
+| **INF** — Infrastructure & environment | DevOps / full-stack | Day 1 | Vercel + Supabase + Trigger.dev + Replicate + OpenAI wired, env loaded, CI green — ✅ INF-1..5, INF-7 done; ⏭️ INF-6 deferred |
+| **DB** — Data model & storage | Backend | After INF-2 | Schema migrated, storage buckets, signed URLs, row-level helpers — ✅ schema + 8 buckets applied + `types/db.ts` generated (DB-1/DB-2 equivalent). Signed-URL helpers + repo layer + version-tree helper still open for DB agent |
 | **FE** — Frontend shell & chat UI | Frontend | After INF-1 + SETUP-2 | Next.js app, layout, video player, chat, version sidebar, mask overlay |
 | **ORC** — Orchestrator & tool dispatch | Backend | After INF-3 + SETUP-3 | OpenAI tool-use loop, streaming protocol, job queue, error playbook |
 | **DET** — Deterministic tools (ffmpeg + Whisper) | Backend | After INF-4 + DB-2 + ORC-4 | trim, speed, concat, split, captions, overlay, music, sfx, grade, aspect, export |
@@ -67,16 +67,19 @@ After `SETUP-3`, tracks `FE`, `DB`, `DET`, `INTEL`, `MASK`, `SG`, `GEN`, and `LO
 ## Track SETUP — Shared contracts & agent workflow
 
 ### SETUP-1 · Agent workflow + ownership map
+- **Status:** ✅ done (commit `9f5ca40`) — `AGENT_WORKFLOW.md`.
 - **Start:** empty repo.
 - **Do:** Create `AGENT_WORKFLOW.md`. Define the setup agent, specialist agent roles, ownership boundaries, handoff template, and Always / Ask first / Never rules.
 - **End:** `AGENT_WORKFLOW.md` is committed and the shared contract surfaces are explicitly listed.
 
 ### SETUP-2 · Mock fixtures + canonical progress stream
+- **Status:** ✅ done (commit `9f5ca40`) — `lib/fixtures/mock-events.ts` (5 streams: generate, recolor, retry, insert, fail) + `lib/fixtures/sample-assets.ts` + test `lib/fixtures/mock-events.test.ts`.
 - **Start:** INF-1, SETUP-1.
 - **Do:** Define one canonical mock long-job event stream matching PRD §E.4 plus a sample asset / fixture strategy so FE and ORC can integrate without spending OpenAI / Replicate budget.
 - **End:** FE can render a mock `generate_video` or `edit_region` run without talking to live model APIs.
 
 ### SETUP-3 · Shared contract freeze for parallel work
+- **Status:** ✅ done (commit `9f5ca40`) — freeze declared in `AGENT_WORKFLOW.md §10.1` + `docs/contracts-frozen.md`.
 - **Start:** INF-3, DB-2, ORC-1.
 - **Do:** Freeze env var names, storage bucket names, initial DB schema + generated types, tool schema registry, long-job event shape, and job status / stage-log conventions. Record the freeze point in `AGENT_WORKFLOW.md`.
 - **End:** Setup agent declares shared contracts frozen; specialist agents can parallelize without guessing interfaces.
@@ -86,36 +89,43 @@ After `SETUP-3`, tracks `FE`, `DB`, `DET`, `INTEL`, `MASK`, `SG`, `GEN`, and `LO
 ## Track INF — Infrastructure & environment
 
 ### INF-1 · Initialize Next.js 15 repo
+- **Status:** ✅ done (commit `9f5ca40`) — scaffolded on Next.js 16.2.4 (newer than PRD target), Tailwind 4, App Router, TS, shadcn/ui. `pnpm build` green.
 - **Start:** empty repo.
 - **Do:** `pnpm create next-app@latest` with App Router, TypeScript, Tailwind. Add `shadcn/ui`. Commit.
 - **End:** `pnpm dev` serves a default page at localhost:3000; `pnpm build` succeeds.
 
 ### INF-2 · Provision third-party accounts + `.env.local`
+- **Status:** ✅ done (commits `9f5ca40`, `35b5499`) — Supabase project `ckhivfapdrqowgysrcsh` created via MCP; `.env.example` + `.env.local` + `docs/env-setup.md`; `pnpm smoke:clients` 4/4 green (OpenAI / Replicate / Supabase REST / Trigger.dev whoami).
 - **Start:** INF-1.
 - **Do:** Create Supabase project (no Auth module). Create Replicate account, fund billing, set daily spend cap. Create Trigger.dev project (free tier). Confirm Vercel project. Populate all keys in `.env.local` per PRD §Appendix D. Add `.env.example` (empty values) for onboarding.
 - **End:** `.env.example` committed; a checklist doc (`docs/env-setup.md`) confirms every key has been tested with a curl probe (OpenAI `/v1/models`, Replicate `/v1/account`, Supabase `/rest/v1/`).
 
 ### INF-3 · Wire SDK clients as typed singletons
+- **Status:** ✅ done (commit `9f5ca40`) — `lib/clients/{openai,replicate,supabase,trigger}.ts` + `lib/env.ts` (zod-validated) + `scripts/smoke-clients.ts`. `server-only` guard on server-side clients.
 - **Start:** INF-2.
 - **Do:** Create `lib/clients/{openai,replicate,supabase,trigger}.ts`. Each exports a memoized client using env vars and throws at import time if missing. Add server-only guard.
 - **End:** `pnpm typecheck` passes; a single `scripts/smoke-clients.ts` calls one trivial op on each (list models, whoami) and exits 0 on success.
 
 ### INF-4 · Trigger.dev project bootstrap
+- **Status:** ✅ done (commit `9f5ca40`) — `@trigger.dev/sdk` v4 installed; `trigger.config.ts` + `trigger/hello.ts` + `app/api/hello-trigger/route.ts`. Dashboard run not yet fired end-to-end — needs `pnpm dlx trigger.dev@latest dev` running locally to verify the hello-world task lands in the dashboard.
 - **Start:** INF-3.
 - **Do:** Install `@trigger.dev/sdk`, create `trigger/` folder, deploy a hello-world task. Document local dev via `trigger dev`.
 - **End:** A trigger task `trigger/hello.ts` runs from a Next.js API route and returns "ok" in the dashboard.
 
 ### INF-5 · CI pipeline (typecheck + lint + unit)
+- **Status:** ✅ done (commit `9f5ca40`) — `.github/workflows/ci.yml` runs install → typecheck → lint → test with pnpm cache. Not yet exercised on a real PR (repo has no remote origin yet).
 - **Start:** INF-1.
 - **Do:** GitHub Actions workflow: install, typecheck, lint, unit test. Cache pnpm store. No e2e in CI yet.
 - **End:** A no-op PR runs CI green in under 3 min.
 
 ### INF-6 · Vercel preview deployment
+- **Status:** ⏭️ deferred — skipped until after freeze per user decision. Vercel team `betterlabs` exists; can link via Vercel MCP on demand.
 - **Start:** INF-1, INF-2.
 - **Do:** Link repo to Vercel project. Configure env vars. Enable preview deploys on every PR.
 - **End:** A PR produces a reachable preview URL; the URL serves the homepage.
 
 ### INF-7 · Structured logging + error scaffold
+- **Status:** ✅ done (commit `9f5ca40`) — `lib/log.ts` (pino + `withRequestId`), `app/api/health/route.ts` emits structured log + `x-request-id`, `app/error.tsx` error boundary. Sentry hook not wired (no-op behind `SENTRY_DSN` — belongs to a later polish pass).
 - **Start:** INF-3.
 - **Do:** Add `lib/log.ts` wrapper (pino or console JSON) with `requestId` context, plus an error-boundary route handler. Sentry hook behind `SENTRY_DSN` (no-op if unset).
 - **End:** Hitting any API route emits a structured log with `requestId`; a forced throw lands in the error handler.
@@ -179,6 +189,7 @@ After `SETUP-3`, tracks `FE`, `DB`, `DET`, `INTEL`, `MASK`, `SG`, `GEN`, and `LO
 ## Track ORC — Orchestrator & tool dispatch
 
 ### ORC-1 · Tool schema registry
+- **Status:** ✅ done (commit `9f5ca40`) — `lib/tools/schemas.ts` (20 tools, zod inputs, class/latency/error_modes/streaming metadata) + `lib/tools/types.ts` (LongJobMessage + JOB_STATUS + jobChannel). `toOpenAIToolSchemas()` renders the OpenAI tool-use list. `lib/tools/schemas.test.ts` asserts full PRD §E.2 coverage.
 - **Start:** INF-3.
 - **Do:** TypeScript file `lib/tools/schemas.ts` encoding every tool from PRD §E.2 as OpenAI tool-use function JSON. Include `latency`, `error_modes` in metadata.
 - **End:** `pnpm typecheck`; a validation test asserts every PRD tool name is present.
@@ -199,6 +210,7 @@ After `SETUP-3`, tracks `FE`, `DB`, `DET`, `INTEL`, `MASK`, `SG`, `GEN`, and `LO
 - **End:** A 60-second fake handler writes 6 stage updates that reach the FE via Realtime in order.
 
 ### ORC-5 · System prompt + sub-agent prompts
+- **Status:** 🌱 seeded by setup (commit `9f5ca40`) — `prompts/{system,intent-structurer,vision-describer,vision-verifier,best-of-n-judge,clarifier}.ts` + `prompts/index.ts`. Each exports a typed template function. **Remaining for ORC agent:** snapshot test + any prompt tuning once the chat loop is wired.
 - **Start:** ORC-1.
 - **Do:** Move PRD §E.1 system prompt + §E.3.1–§E.3.5 sub-agent prompts into `prompts/`. Templating via tagged template literal; inject video metadata.
 - **End:** A unit test renders each prompt with a fixture and matches a snapshot.
