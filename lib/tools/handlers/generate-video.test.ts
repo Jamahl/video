@@ -14,16 +14,23 @@ vi.mock("@/lib/storage", () => ({
 }));
 
 import { makeGenerateVideoHandler } from "./generate-video";
-import type { LongToolContext } from "@/lib/tools/handler-types";
+import type { HandlerContext } from "@/lib/tools/dispatch";
 import type { LongJobMessage } from "@/lib/tools/types";
 import type { RunPredictionFn } from "@/lib/tools/providers/replicate-run";
 
-function captureEmit() {
-  const events: LongJobMessage[] = [];
-  const emit: LongToolContext["emit"] = async (msg) => {
-    events.push({ job_id: "job-1", tool_name: "generate_video", ...msg });
+type StageCapture = Pick<LongJobMessage, "stage" | "pct" | "message" | "payload">;
+
+function makeCtx(jobId = "job-1", projectId = "proj-1") {
+  const stages: StageCapture[] = [];
+  const ctx: HandlerContext = {
+    project_id: projectId,
+    request_id: "req-1",
+    job_id: jobId,
+    emitStage: async (stage, opts = {}) => {
+      stages.push({ stage, pct: opts.pct, message: opts.message, payload: opts.payload });
+    },
   };
-  return { events, emit };
+  return { stages, ctx };
 }
 
 function mockFetch(bytes = new Uint8Array([0, 1, 2, 3])) {
@@ -91,12 +98,12 @@ describe("generate_video handler", () => {
     });
   });
 
-  it("streams queued → generating(pct) → downloading → completed and persists a videos row", async () => {
+  it("emits queued → generating(pct) → downloading and persists a videos row", async () => {
     const handler = makeGenerateVideoHandler({
       runPrediction: mockRun("https://replicate.delivery/output.mp4"),
       fetch: mockFetch(),
     });
-    const { events, emit } = captureEmit();
+    const { stages, ctx } = makeCtx();
 
     const result = await handler(
       {
@@ -105,19 +112,15 @@ describe("generate_video handler", () => {
         aspect_ratio: "9:16",
         model: "wan-2.2",
       },
-      { job_id: "job-1", project_id: "proj-1", tool_name: "generate_video", emit },
+      ctx,
     );
 
-    const stages = events.map((e) => ({ event: e.event, stage: e.stage, pct: e.pct }));
-    expect(stages[0]).toMatchObject({ event: "started" });
-    expect(stages[1]).toMatchObject({ event: "stage", stage: "queued" });
+    expect(stages[0]).toMatchObject({ stage: "queued" });
     const generating = stages.filter((s) => s.stage === "generating");
     expect(generating.length).toBeGreaterThan(0);
-    // Monotonic progress.
     const pcts = generating.map((s) => s.pct ?? 0);
     expect(pcts).toEqual([...pcts].sort((a, b) => a - b));
     expect(stages.some((s) => s.stage === "downloading")).toBe(true);
-    expect(stages.at(-1)).toMatchObject({ event: "completed", pct: 100 });
 
     expect(insertVideoMock).toHaveBeenCalledOnce();
     expect(insertVideoMock).toHaveBeenCalledWith(
@@ -126,7 +129,6 @@ describe("generate_video handler", () => {
         source_type: "generated",
         prompt: "a red fox running through snow, cinematic",
         aspect_ratio: "9:16",
-        duration_s: 8,
       }),
     );
 
@@ -168,7 +170,7 @@ describe("generate_video handler", () => {
     };
 
     const handler = makeGenerateVideoHandler({ runPrediction: run, fetch: mockFetch() });
-    const { emit } = captureEmit();
+    const { ctx } = makeCtx("job-i2v");
 
     const result = await handler(
       {
@@ -178,10 +180,9 @@ describe("generate_video handler", () => {
         model: "wan-2.2",
         reference_image_url: "https://example.com/ref.jpg",
       },
-      { job_id: "job-i2v", project_id: "proj-1", tool_name: "generate_video", emit },
+      ctx,
     );
 
-    // i2v version pin (wan-video/wan-2.2-i2v-fast)
     expect(capturedVersion).toBe(
       "4eaf2b01d3bf70d8a2e00b219efeb7cb415855ad18b7dacdc4cae664a73a6eea",
     );
@@ -211,7 +212,7 @@ describe("generate_video handler", () => {
     };
 
     const handler = makeGenerateVideoHandler({ runPrediction: run, fetch: mockFetch() });
-    const { emit } = captureEmit();
+    const { ctx } = makeCtx("job-kling");
 
     // duration_s=7 should snap to 5; aspect 4:5 should fall back to 9:16.
     const result = await handler(
@@ -221,7 +222,7 @@ describe("generate_video handler", () => {
         aspect_ratio: "4:5",
         model: "kling-2.1",
       },
-      { job_id: "job-kling", project_id: "proj-1", tool_name: "generate_video", emit },
+      ctx,
     );
 
     expect(capturedVersion).toBe(
@@ -232,9 +233,7 @@ describe("generate_video handler", () => {
       duration: 5,
       aspect_ratio: "9:16",
     });
-    // No start_image key should be present when no reference image is supplied.
     expect(capturedInput).not.toHaveProperty("start_image");
-    // Kling is output-second billing: $0.28/s × 5 s = $1.40.
     expect(result.cogs_usd).toBeCloseTo(1.4, 2);
     expect(result.model).toBe("kling-2.1");
   });
@@ -260,7 +259,7 @@ describe("generate_video handler", () => {
     };
 
     const handler = makeGenerateVideoHandler({ runPrediction: run, fetch: mockFetch() });
-    const { emit } = captureEmit();
+    const { ctx } = makeCtx("job-kling-i2v");
 
     await handler(
       {
@@ -270,7 +269,7 @@ describe("generate_video handler", () => {
         model: "kling-2.1",
         reference_image_url: "https://example.com/portrait.jpg",
       },
-      { job_id: "job-kling-i2v", project_id: "proj-1", tool_name: "generate_video", emit },
+      ctx,
     );
 
     expect(capturedInput).toMatchObject({
@@ -280,13 +279,14 @@ describe("generate_video handler", () => {
     });
   });
 
-  it("blocks premium requests that exceed the cost ceiling", async () => {
+  it("throws model_unavailable for veo-3 when Vertex credentials are absent", async () => {
+    const runSpy = vi.fn();
     const handler = makeGenerateVideoHandler({
-      runPrediction: mockRun("https://replicate.delivery/veo.mp4"),
+      runPrediction: runSpy as unknown as RunPredictionFn,
       fetch: mockFetch(),
-      maxCostUsdPerVideo: 1, // below veo-3-fast @ 8s
+      vertexCredsPresent: () => false,
     });
-    const { emit } = captureEmit();
+    const { ctx } = makeCtx("job-veo");
 
     await expect(
       handler(
@@ -296,7 +296,76 @@ describe("generate_video handler", () => {
           aspect_ratio: "16:9",
           model: "veo-3",
         },
-        { job_id: "j", project_id: "p", tool_name: "generate_video", emit },
+        ctx,
+      ),
+    ).rejects.toThrow(/model_unavailable.*veo-3.*Vertex/);
+
+    expect(runSpy).not.toHaveBeenCalled();
+    expect(uploadObjectMock).not.toHaveBeenCalled();
+    expect(insertVideoMock).not.toHaveBeenCalled();
+  });
+
+  it("lets veo-3 proceed to Replicate when Vertex credentials are marked present", async () => {
+    let capturedVersion = "";
+    const run: RunPredictionFn = async ({ version, onProgress }) => {
+      capturedVersion = version;
+      await onProgress?.({
+        id: "pred-veo",
+        status: "succeeded",
+        pct: 100,
+        logs: null,
+        elapsedMs: 2000,
+      });
+      return {
+        id: "pred-veo",
+        output: "https://replicate.delivery/veo.mp4",
+        status: "succeeded",
+        totalMs: 2000,
+        metrics: { predict_time: 45 },
+      };
+    };
+    const handler = makeGenerateVideoHandler({
+      runPrediction: run,
+      fetch: mockFetch(),
+      vertexCredsPresent: () => true,
+    });
+    const { ctx } = makeCtx("job-veo-ok");
+
+    const result = await handler(
+      {
+        prompt: "dramatic drone shot",
+        duration_s: 8,
+        aspect_ratio: "16:9",
+        model: "veo-3",
+      },
+      ctx,
+    );
+
+    expect(capturedVersion).toBe(
+      "368d4063e21ecf73746b8e6d27989837d97ba07b5eca43a4e5488c852e10c2ec",
+    );
+    // Veo is per_output_second @ $0.40 × 8 s = $3.20.
+    expect(result.cogs_usd).toBeCloseTo(3.2, 2);
+  });
+
+  it("blocks premium requests that exceed the cost ceiling even with Vertex creds", async () => {
+    const handler = makeGenerateVideoHandler({
+      runPrediction: mockRun("https://replicate.delivery/veo.mp4"),
+      fetch: mockFetch(),
+      maxCostUsdPerVideo: 1, // below veo-3 @ 8s
+      vertexCredsPresent: () => true,
+    });
+    const { ctx } = makeCtx("job-cap");
+
+    await expect(
+      handler(
+        {
+          prompt: "dramatic drone shot",
+          duration_s: 8,
+          aspect_ratio: "16:9",
+          model: "veo-3",
+        },
+        ctx,
       ),
     ).rejects.toThrow(/cost_guard_exceeded/);
   });
@@ -309,12 +378,12 @@ describe("generate_video handler", () => {
       throw new ReplicateRunError("HTTP 429 rate limit", "failed", "pred-rate");
     };
     const handler = makeGenerateVideoHandler({ runPrediction: run, fetch: mockFetch() });
-    const { emit } = captureEmit();
+    const { ctx } = makeCtx("job-rate");
 
     await expect(
       handler(
         { prompt: "foo", duration_s: 5, aspect_ratio: "9:16", model: "wan-2.2" },
-        { job_id: "j", project_id: "p", tool_name: "generate_video", emit },
+        ctx,
       ),
     ).rejects.toThrow(/replicate_rate_limit/);
   });

@@ -1,18 +1,22 @@
 // generate_video handler (GEN-1..4).
 //
-// PRD §E.2 generation tool + §16 COGS tracking. Handler is pure: it takes
-// input + `LongToolContext` (ORC-4 provides `emit`, `job_id`, `project_id`),
-// runs the Replicate model, uploads to Supabase Storage, persists a `videos`
-// row, and returns the tool result the orchestrator reports back to GPT.
+// PRD §E.2 generation tool + §16 COGS tracking.
 //
-// Stages (PRD §E.2 / §E.4): started → queued → generating(pct) → downloading → completed.
+// This is the *long-handler* run inside the ORC-4 long-job Trigger.dev task.
+// It receives a HandlerContext whose `emitStage` appends a LongJobMessage to
+// jobs.stage_logs_json and broadcasts over Supabase Realtime. The long-job
+// wrapper already emitted `started` before this fires, and handles the
+// terminal completed/failed transition from the return value / thrown
+// error — so this handler only emits in-flight stages.
+//
+// Stages (PRD §E.4): queued → generating(pct) → downloading.
 
 import "server-only";
 import type { z } from "zod";
 import { BUCKETS } from "@/lib/clients/supabase";
 import { getSignedUrl, uploadObject } from "@/lib/storage";
 import { generateVideoInput } from "@/lib/tools/schemas";
-import type { LongToolHandler } from "@/lib/tools/handler-types";
+import type { HandlerContext, LongToolHandler } from "@/lib/tools/dispatch";
 import {
   runPrediction,
   type RunPredictionFn,
@@ -44,6 +48,8 @@ export type GenerateVideoDeps = {
   runPrediction?: RunPredictionFn;
   fetch?: typeof fetch;
   maxCostUsdPerVideo?: number; // GEN-3 cost guard
+  // Lets tests assert Veo behavior without setting real env vars.
+  vertexCredsPresent?: () => boolean;
 };
 
 // Per-prediction wall-clock budget. Used for pct estimation only — not a kill timer.
@@ -53,22 +59,39 @@ const BUDGET_MS_BY_MODEL: Record<string, number> = {
   "veo-3": 240_000,
 };
 
-// Default per-video cost ceiling (GEN-3). Applies to premium tiers; overridable.
+// Default per-video cost ceiling. Applies to every tier; premium calls must
+// fit under this before we spend a cent.
 const DEFAULT_MAX_COST_USD = 5;
 
 export function makeGenerateVideoHandler(
   deps: GenerateVideoDeps = {},
-): LongToolHandler<GenerateVideoInput, GenerateVideoOutput> {
+): (
+  input: GenerateVideoInput,
+  ctx: HandlerContext,
+) => Promise<GenerateVideoOutput> {
   const run = deps.runPrediction ?? runPrediction;
   const fetchFn = deps.fetch ?? fetch;
   const maxCostUsd = deps.maxCostUsdPerVideo ?? DEFAULT_MAX_COST_USD;
+  const hasVertexCreds = deps.vertexCredsPresent ?? defaultVertexCredsPresent;
 
   return async (input, ctx) => {
     const started = Date.now();
     const parsed = generateVideoInput.parse(input);
 
     const pin = pickModel(parsed);
-    const budgetMs = BUDGET_MS_BY_MODEL[parsed.model] ?? 180_000;
+
+    // GEN-3: Veo 3 is Vertex-only per boss direction. The Replicate
+    // google/veo-3-fast slug is a known fallback (pinned in
+    // replicate-models.ts) but not wired until Vertex creds exist.
+    if (parsed.model === "veo-3" && !hasVertexCreds()) {
+      const projectedCost = projectedCostUsd(pin, parsed.duration_s);
+      throw new Error(
+        `model_unavailable: veo-3 requires Google Vertex AI credentials ` +
+          `(GOOGLE_VERTEX_PROJECT_ID + GOOGLE_APPLICATION_CREDENTIALS). ` +
+          `Projected cost would have been ~$${projectedCost.toFixed(2)}. ` +
+          `See docs/agents/gen-models.md.`,
+      );
+    }
 
     // Cost guard: upper-bound projected cost before we spend a cent.
     const projectedCost = projectedCostUsd(pin, parsed.duration_s);
@@ -78,9 +101,10 @@ export function makeGenerateVideoHandler(
       );
     }
 
-    await ctx.emit({
-      event: "started",
-      message: `Generating with ${pin.name}.`,
+    const budgetMs = BUDGET_MS_BY_MODEL[parsed.model] ?? 180_000;
+
+    await ctx.emitStage("queued", {
+      message: `Queued on Replicate (${pin.name}).`,
       payload: {
         model: parsed.model,
         replicate_slug: pin.slug,
@@ -89,9 +113,10 @@ export function makeGenerateVideoHandler(
       },
     });
 
-    await ctx.emit({ event: "stage", stage: "queued", message: "Queued on Replicate." });
-
-    const { input: replicateInput, deliveredDurationS } = buildReplicateInput(parsed, pin);
+    const { input: replicateInput, deliveredDurationS } = buildReplicateInput(
+      parsed,
+      pin,
+    );
 
     const prediction = await run({
       version: pin.version,
@@ -99,10 +124,8 @@ export function makeGenerateVideoHandler(
       budgetMs,
       signal: ctx.signal,
       onProgress: async ({ id, pct, status }) => {
-        if (status === "starting") return; // still queued — avoid emitting "generating" yet
-        await ctx.emit({
-          event: "progress",
-          stage: "generating",
+        if (status === "starting") return; // still queued — skip the "generating" emit
+        await ctx.emitStage("generating", {
           pct,
           payload: { replicate_prediction_id: id },
         });
@@ -111,11 +134,7 @@ export function makeGenerateVideoHandler(
       throw mapReplicateError(err);
     });
 
-    await ctx.emit({
-      event: "stage",
-      stage: "downloading",
-      message: "Downloading output.",
-    });
+    await ctx.emitStage("downloading", { message: "Downloading output." });
 
     const sourceUrl = extractOutputUrl(prediction.output);
     const bytes = await downloadBytes(sourceUrl, fetchFn);
@@ -148,7 +167,7 @@ export function makeGenerateVideoHandler(
     );
     const elapsedMs = Date.now() - started;
 
-    const result: GenerateVideoOutput = {
+    return {
       video_id: videoRow.id,
       video_url: signedUrl,
       thumb_url: null,
@@ -159,22 +178,20 @@ export function makeGenerateVideoHandler(
       supabase_uri: upload.supabaseUri,
       elapsed_ms: elapsedMs,
     };
-
-    await ctx.emit({
-      event: "completed",
-      stage: "completed",
-      pct: 100,
-      payload: {
-        ...result,
-        replicate_metrics: prediction.metrics ?? null,
-      },
-    });
-
-    return result;
   };
 }
 
 export const generateVideoHandler = makeGenerateVideoHandler();
+
+// Dispatch-shaped LongToolHandler, ready to register via
+// registerLongHandler(). Types narrow `args` to the zod-validated input.
+export const generateVideoLongHandler: LongToolHandler = {
+  name: "generate_video",
+  run: async (args, ctx) => {
+    const parsed = generateVideoInput.parse(args);
+    return generateVideoHandler(parsed, ctx);
+  },
+};
 
 function pickModel(p: GenerateVideoInput): ReplicateModelPin {
   // i2v when a reference image is provided on Wan (GEN-4).
@@ -182,6 +199,14 @@ function pickModel(p: GenerateVideoInput): ReplicateModelPin {
     return MODEL_PINS["wan-2.2-i2v"];
   }
   return MODEL_PINS[p.model];
+}
+
+function defaultVertexCredsPresent(): boolean {
+  return Boolean(
+    process.env.GOOGLE_VERTEX_PROJECT_ID &&
+      (process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+        process.env.GOOGLE_VERTEX_CREDENTIALS_JSON),
+  );
 }
 
 type BuiltInput = {
@@ -247,6 +272,8 @@ function buildReplicateInput(
       };
     }
     case "google/veo-3-fast": {
+      // Unreachable unless Vertex creds env is present and routing falls
+      // through to the Replicate fallback. Kept for EVAL parity work.
       const duration = clamp(p.duration_s, 4, 8);
       return {
         input: {
@@ -307,9 +334,6 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
-// Wan 2.2 t2v/i2v fast hard-caps num_frames at 121. For 10 s output we pick
-// a lower base fps and let `interpolate_output=true` carry the delivered
-// clip up to 30 fps. Minimum fps kept at 8 to avoid perceptible base judder.
 // Kling Master only accepts 16:9, 9:16, 1:1. Fall back to 9:16 for 4:5 so a
 // user request never hits a 422 from Replicate just because of aspect.
 function klingAspect(requested: string): "16:9" | "9:16" | "1:1" {
@@ -319,6 +343,9 @@ function klingAspect(requested: string): "16:9" | "9:16" | "1:1" {
   return "9:16";
 }
 
+// Wan 2.2 t2v/i2v fast hard-caps num_frames at 121. For 10 s output we pick
+// a lower base fps and let `interpolate_output=true` carry the delivered
+// clip up to 30 fps. Minimum fps kept at 8 to avoid perceptible base judder.
 function wanFrameBudget(duration_s: number): { fps: number; num_frames: number } {
   const MAX_FRAMES = 121;
   const MIN_FRAMES = 41;
