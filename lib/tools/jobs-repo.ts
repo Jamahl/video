@@ -32,6 +32,8 @@ export interface JobsRepo {
   appendStageLog(id: string, message: LongJobMessage): Promise<void>;
   updateStatus(id: string, status: JobStatus, patch?: StatusPatch): Promise<void>;
   setTriggerRunId(id: string, runId: string): Promise<void>;
+  /** Bump retry_count + flip status to "retrying". Returns the new count. */
+  incrementRetry(id: string): Promise<number>;
   getStageLogs(id: string): Promise<LongJobMessage[]>;
 }
 
@@ -72,6 +74,10 @@ export function repoJobsRepo(): JobsRepo {
     async setTriggerRunId(id, runId) {
       await jobsRepo.setTriggerRunId(id, runId);
     },
+    async incrementRetry(id) {
+      const row = await jobsRepo.incrementRetry(id);
+      return row.retry_count;
+    },
     async getStageLogs(id) {
       const row = await jobsRepo.getJob(id);
       if (!row) return [];
@@ -97,6 +103,7 @@ type MemoryRow = {
   patch: StatusPatch;
   parent_job_id?: string;
   trigger_run_id?: string;
+  retry_count: number;
   started_at?: string;
   finished_at?: string;
 };
@@ -125,6 +132,7 @@ export class InMemoryJobsRepo implements JobsRepo {
       stage_logs_json: [],
       patch: {},
       parent_job_id: input.parent_job_id,
+      retry_count: 0,
     });
     return { id };
   }
@@ -154,6 +162,14 @@ export class InMemoryJobsRepo implements JobsRepo {
     const row = this.rows.get(id);
     if (!row) throw new Error(`no such job ${id}`);
     row.trigger_run_id = runId;
+  }
+
+  async incrementRetry(id: string) {
+    const row = this.rows.get(id);
+    if (!row) throw new Error(`no such job ${id}`);
+    row.retry_count += 1;
+    row.status = "retrying";
+    return row.retry_count;
   }
 
   async getStageLogs(id: string) {

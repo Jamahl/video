@@ -29,6 +29,12 @@ import {
   type JobsRepo,
   type StatusPatch,
 } from "@/lib/tools/jobs-repo";
+import {
+  isRetryable,
+  lookupPlaybook,
+  renderPlaybook,
+  errorStem,
+} from "@/lib/tools/playbook";
 
 // ------------------------------------------------------------------------
 // Public types
@@ -48,6 +54,35 @@ export type DispatchResult = {
   job_id: string;
   result?: unknown;
   error?: string;
+  /** Rendered PRD §E.5 playbook line when ok=false. */
+  playbook?: string;
+  /** Number of retry attempts actually spent (0 when the first try succeeded). */
+  retries?: number;
+};
+
+// PRD §11 retry policy: up to 2 retries after the initial attempt (3 total)
+// with exponential backoff. No retry for user / contract errors — the
+// playbook decides per error_mode (see lib/tools/playbook.ts).
+export type RetryConfig = {
+  /** Additional attempts after the first one. Default 2. */
+  maxRetries?: number;
+  /**
+   * Backoff per retry in ms. Length must be >= maxRetries. Defaults to
+   * [1_000, 4_000] per PRD §11.
+   */
+  backoffMs?: number[];
+  /** Test hook — swap the sleep primitive. */
+  wait?: (ms: number) => Promise<void>;
+};
+
+export type DispatchOptions = {
+  retry?: RetryConfig;
+};
+
+const DEFAULT_RETRY: Required<RetryConfig> = {
+  maxRetries: 2,
+  backoffMs: [1_000, 4_000],
+  wait: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
 export type StageOpts = {
@@ -192,6 +227,7 @@ export async function dispatchTool(
   name: string,
   args: unknown,
   ctx: DispatchContext,
+  opts: DispatchOptions = {},
 ): Promise<DispatchResult> {
   const handler = HANDLERS[name as ToolName | "hello"];
 
@@ -199,10 +235,13 @@ export async function dispatchTool(
   // able to get here because tool schemas are served from the frozen registry;
   // this guards the API against bad hand-crafted calls.
   if (!handler) {
+    const error = `no_handler_registered:${name}`;
     return {
       ok: false,
       job_id: "",
-      error: `no_handler_registered:${name}`,
+      error,
+      playbook: renderPlaybook(lookupPlaybook(error), { tool_name: name }),
+      retries: 0,
     };
   }
 
@@ -212,26 +251,40 @@ export async function dispatchTool(
   if (name !== "hello") {
     const registry = TOOLS[name as ToolName];
     if (!registry) {
+      const error = `unknown_tool:${name}`;
       return {
         ok: false,
         job_id: "",
-        error: `unknown_tool:${name}`,
+        error,
+        playbook: renderPlaybook(lookupPlaybook(error), { tool_name: name }),
+        retries: 0,
       };
     }
     const parsed = registry.input.safeParse(args);
     if (!parsed.success) {
+      const error = `invalid_args:${parsed.error.issues
+        .map((i) => i.path.join("."))
+        .join(",")}`;
       return {
         ok: false,
         job_id: "",
-        error: `invalid_args:${parsed.error.issues
-          .map((i) => i.path.join("."))
-          .join(",")}`,
+        error,
+        playbook: renderPlaybook(lookupPlaybook(error), {
+          tool_name: name,
+          error_message: error,
+        }),
+        retries: 0,
       };
     }
     validatedArgs = parsed.data;
   }
 
   const repo = resolveRepo();
+  const retryCfg: Required<RetryConfig> = {
+    maxRetries: opts.retry?.maxRetries ?? DEFAULT_RETRY.maxRetries,
+    backoffMs: opts.retry?.backoffMs ?? DEFAULT_RETRY.backoffMs,
+    wait: opts.retry?.wait ?? DEFAULT_RETRY.wait,
+  };
 
   // 1. Insert jobs row (status "queued").
   const createInput: CreateJobInput = {
@@ -247,7 +300,14 @@ export async function dispatchTool(
     job_id = row.id;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, job_id: "", error: `jobs_create_failed:${message}` };
+    const error = `jobs_create_failed:${message}`;
+    return {
+      ok: false,
+      job_id: "",
+      error,
+      playbook: renderPlaybook(lookupPlaybook(error), { error_message: message }),
+      retries: 0,
+    };
   }
 
   const emit = async (ev: LongJobMessage): Promise<void> => {
@@ -282,81 +342,145 @@ export async function dispatchTool(
     // Non-fatal: the row exists; status will be re-written on completion.
   }
 
-  // 3. Handler runs. Wrap emitStage so every call updates status + log.
-  let stageCount = 0;
-  const handlerCtx: HandlerContext = {
-    project_id: ctx.project_id,
-    video_id: ctx.video_id,
-    request_id: ctx.request_id,
-    job_id,
-    signal: ctx.signal,
-    emitStage: async (stage, opts = {}) => {
-      stageCount++;
-      const ts = nowIso();
+  // 3. Retry loop. First attempt (index 0) + up to maxRetries more.
+  let attempt = 0;
+  let retries = 0;
+  let lastError = "";
+  for (;;) {
+    // Fresh emitStage counter per attempt — each attempt must also satisfy
+    // the silent-stage rule.
+    let stageCount = 0;
+    const handlerCtx: HandlerContext = {
+      project_id: ctx.project_id,
+      video_id: ctx.video_id,
+      request_id: ctx.request_id,
+      job_id,
+      signal: ctx.signal,
+      emitStage: async (stage, opts2 = {}) => {
+        stageCount++;
+        const ts = nowIso();
+        await emit({
+          job_id,
+          tool_name: name,
+          event: "stage",
+          stage,
+          pct: opts2.pct,
+          message: opts2.message,
+          payload: opts2.payload,
+          ts,
+        });
+        const nextStatus =
+          opts2.status ?? (isJobStatus(stage) ? stage : "running");
+        try {
+          await repo.updateStatus(job_id, nextStatus);
+        } catch {
+          // non-fatal; status will settle on terminal transition.
+        }
+      },
+    };
+
+    try {
+      const result = await handler.run(validatedArgs, handlerCtx);
+
+      if (stageCount === 0) {
+        throw new Error(`silent_stage_violation:${name}`);
+      }
+
+      // 4. Completed → status succeeded. DB-4 auto-stamps finished_at.
+      const patch: StatusPatch = {};
+      if (result && typeof result === "object") {
+        const r = result as Record<string, unknown>;
+        if (typeof r.video_url === "string") patch.output_url = r.video_url;
+        if (typeof r.download_url === "string") patch.output_url = r.download_url;
+        if (typeof r.video_id === "string") patch.output_video_id = r.video_id;
+        if (typeof r.verify_score === "number") patch.verify_score = r.verify_score;
+        if (typeof r.trigger_run_id === "string") patch.trigger_run_id = r.trigger_run_id;
+        if (typeof r.cogs_usd === "number") patch.cogs_usd = r.cogs_usd;
+      }
       await emit({
         job_id,
         tool_name: name,
-        event: "stage",
-        stage,
-        pct: opts.pct,
-        message: opts.message,
-        payload: opts.payload,
-        ts,
+        event: "completed",
+        ts: nowIso(),
+        payload:
+          result && typeof result === "object"
+            ? (result as Record<string, unknown>)
+            : undefined,
       });
-      const nextStatus = opts.status ?? (isJobStatus(stage) ? stage : "running");
       try {
-        await repo.updateStatus(job_id, nextStatus);
+        await repo.updateStatus(job_id, "succeeded", patch);
       } catch {
-        // non-fatal; status will settle on terminal transition.
+        // still surface the result to the caller
       }
-    },
-  };
+      return { ok: true, job_id, result, retries };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+      const canRetry =
+        isRetryable(lastError) &&
+        attempt < retryCfg.maxRetries &&
+        !ctx.signal?.aborted;
 
-  try {
-    const result = await handler.run(validatedArgs, handlerCtx);
+      if (!canRetry) {
+        // Terminal failure: emit failed + playbook, flip status, return.
+        const playbook = renderPlaybook(lookupPlaybook(lastError), {
+          object: extractContext(lastError),
+          tool_name: name,
+          error_message: lastError,
+        });
+        await emit({
+          job_id,
+          tool_name: name,
+          event: "failed",
+          message: lastError,
+          ts: nowIso(),
+          payload: {
+            error_mode: errorStem(lastError),
+            playbook,
+            retries,
+          },
+        });
+        try {
+          await repo.updateStatus(job_id, "failed", { error: lastError });
+        } catch {
+          // swallow
+        }
+        return { ok: false, job_id, error: lastError, playbook, retries };
+      }
 
-    if (stageCount === 0) {
-      throw new Error(`silent_stage_violation:${name}`);
+      // Retryable: bump retry_count, emit retrying, back off, go again.
+      attempt++;
+      retries = attempt;
+      let newCount = retries;
+      try {
+        newCount = await repo.incrementRetry(job_id);
+      } catch {
+        // non-fatal; we still retry
+      }
+      const backoff =
+        retryCfg.backoffMs[attempt - 1] ??
+        retryCfg.backoffMs[retryCfg.backoffMs.length - 1] ??
+        0;
+      await emit({
+        job_id,
+        tool_name: name,
+        event: "retrying",
+        message: `${errorStem(lastError)} — attempt ${attempt + 1}/${retryCfg.maxRetries + 1} in ${backoff}ms`,
+        ts: nowIso(),
+        payload: {
+          error_mode: errorStem(lastError),
+          error_message: lastError,
+          retry_count: newCount,
+          backoff_ms: backoff,
+        },
+      });
+      if (backoff > 0) await retryCfg.wait(backoff);
     }
-
-    // 4. Completed → status succeeded. DB-4 auto-stamps finished_at.
-    const patch: StatusPatch = {};
-    if (result && typeof result === "object") {
-      const r = result as Record<string, unknown>;
-      if (typeof r.video_url === "string") patch.output_url = r.video_url;
-      if (typeof r.download_url === "string") patch.output_url = r.download_url;
-      if (typeof r.video_id === "string") patch.output_video_id = r.video_id;
-      if (typeof r.verify_score === "number") patch.verify_score = r.verify_score;
-      if (typeof r.trigger_run_id === "string") patch.trigger_run_id = r.trigger_run_id;
-      if (typeof r.cogs_usd === "number") patch.cogs_usd = r.cogs_usd;
-    }
-    await emit({
-      job_id,
-      tool_name: name,
-      event: "completed",
-      ts: nowIso(),
-      payload: result && typeof result === "object" ? (result as Record<string, unknown>) : undefined,
-    });
-    try {
-      await repo.updateStatus(job_id, "succeeded", patch);
-    } catch {
-      // still surface the result to the caller
-    }
-    return { ok: true, job_id, result };
-  } catch (err) {
-    const errorMessage = err instanceof Error ? err.message : String(err);
-    await emit({
-      job_id,
-      tool_name: name,
-      event: "failed",
-      message: errorMessage,
-      ts: nowIso(),
-    });
-    try {
-      await repo.updateStatus(job_id, "failed", { error: errorMessage });
-    } catch {
-      // swallow
-    }
-    return { ok: false, job_id, error: errorMessage };
   }
+}
+
+/** Pull the context suffix from an error message shaped "stem:context". */
+function extractContext(error: string): string | undefined {
+  const idx = error.indexOf(":");
+  if (idx === -1) return undefined;
+  return error.slice(idx + 1).trim() || undefined;
 }
