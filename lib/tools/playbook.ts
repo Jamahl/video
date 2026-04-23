@@ -172,6 +172,12 @@ const PLAYBOOK: Record<string, PlaybookEntry> = {
     no_retry: true,
     category: "unknown",
   },
+  concurrency_limit_reached: {
+    template:
+      "Already running {active}/{cap} long jobs — wait for one to finish and try again.",
+    no_retry: true,
+    category: "rate_limit",
+  },
 
   // --- Trigger.dev run failures (Trigger already retries internally — the
   //     dispatcher must NOT double-retry).
