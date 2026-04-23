@@ -11,7 +11,7 @@ for the code; this file is the plaintext mirror.
 |------|----------------|---------|-------|
 | Anchor frame extraction | `fofr/video-to-frames` | `ad9374d1b385c86948506b3ad287af9fca23e796685221782d9baa2bc43f14a9` | No single-frame option; we pull at fps=1 (fps=2 for fractional `anchorFrameT`) and pick the closest index. Acceptable for ≤30 s prototype clips. |
 | Florence-2 grounding (MASK-1) | `lucataco/florence-2-large` | `da53547e17d45b9cfb48174b2f18af8b83ca020fa76db62136bf9c6616762595` | Called with `task_input = "Caption to Phrase Grounding"`. Output `text` is a Python-dict string; parsed locally in `florence2.ts`. |
-| SAM2 propagation (MASK-2) | TBD | TBD | Pinned when MASK-2 lands. |
+| SAM2 propagation (MASK-2) | `meta/sam-2-video` | `33432afdfc06a10da6b4018932893d39b0159f838b6d11dd1236dff85cc5ec1d` | Click-based prompts only (no bbox input). Wrapper clicks the bbox centre. `mask_type=binary`, `output_video=true`. Output lives on Replicate's CDN for ~24 h — MASK-4 mirrors the asset into the `masks` bucket. |
 | RVM matting refinement (MASK-3) | TBD | TBD | Pinned when MASK-3 lands. |
 
 ## Why these choices
@@ -35,10 +35,26 @@ for the code; this file is the plaintext mirror.
 
 ```ts
 import { groundText } from "@/lib/mask/florence2";
+import { propagateMask } from "@/lib/mask/sam2";
 
-const result = await groundText(videoUrl, "red jacket", 0);
-if (result.confidence === 0) {
+const grounded = await groundText(videoUrl, "red jacket", 0);
+if (grounded.confidence === 0) {
   // map to error_modes: ["object_not_found"]
 }
-// result.bbox in absolute px on result.anchor.imageUrl
+
+const propagated = await propagateMask(videoUrl, grounded.bbox, 0, {
+  videoFpsHint: 30,
+});
+// propagated.maskVideoUrl — short-lived Replicate CDN URL (binary mask).
+// MASK-4 downloads + re-uploads to bucket `masks` via lib/storage.uploadObject.
 ```
+
+## Known limitations (prototype)
+
+- **No bbox prompt on SAM2.** `meta/sam-2-video` accepts click coordinates,
+  not bounding boxes. We click the bbox centre, which fails on annulus-shaped
+  objects — MASK-5 (`/api/mask/correct`) covers the retry path.
+- **Frame-index math assumes 30 fps** unless the caller passes
+  `videoFpsHint`. Index drift compounds on clips with unusual framerates.
+- **Mask persistence** is MASK-4's responsibility. Wrappers return the raw
+  Replicate CDN URL for simplicity.

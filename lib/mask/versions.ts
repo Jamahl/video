@@ -15,6 +15,12 @@ export const REPLICATE_MODELS = {
     slug: "lucataco/florence-2-large",
     version: "da53547e17d45b9cfb48174b2f18af8b83ca020fa76db62136bf9c6616762595",
   },
+  // SAM2 video propagation (MASK-2).
+  // Click-based prompts only (no bbox input) — wrapper converts bbox → center click.
+  sam2Video: {
+    slug: "meta/sam-2-video",
+    version: "33432afdfc06a10da6b4018932893d39b0159f838b6d11dd1236dff85cc5ec1d",
+  },
 } as const;
 
 export type ReplicateModelId =
