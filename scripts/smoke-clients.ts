@@ -41,13 +41,16 @@ const probes: Probe[] = [
     },
   },
   {
-    name: "Supabase REST /",
+    name: "Supabase REST",
     run: async () => {
       const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
       const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
       if (!url || !key) throw new Error("NEXT_PUBLIC_SUPABASE_* missing");
-      const r = await fetch(`${url}/rest/v1/`, { headers: { apikey: key } });
-      if (!r.ok) throw new Error(`${r.status}`);
+      // `/rest/v1/` root requires the OpenAPI profile; query a known table instead.
+      const r = await fetch(`${url}/rest/v1/projects?select=id&limit=1`, {
+        headers: { apikey: key, Authorization: `Bearer ${key}` },
+      });
+      if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
       return `ok — ${url}`;
     },
   },
