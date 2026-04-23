@@ -98,6 +98,7 @@ export type HandlerEntry = {
 // ------------------------------------------------------------------------
 
 const HANDLERS: Partial<Record<ToolName | "hello", HandlerEntry>> = {};
+const LONG_HANDLERS: Partial<Record<ToolName, LongToolHandler>> = {};
 
 let repoOverride: JobsRepo | null = null;
 let defaultRepo: JobsRepo | null = null;
@@ -128,10 +129,32 @@ export function clearHandlers(): void {
   for (const k of Object.keys(HANDLERS)) {
     delete HANDLERS[k as ToolName | "hello"];
   }
+  for (const k of Object.keys(LONG_HANDLERS)) {
+    delete LONG_HANDLERS[k as ToolName];
+  }
 }
 
 export function getHandler(name: string): HandlerEntry | undefined {
   return HANDLERS[name as ToolName | "hello"];
+}
+
+/**
+ * Register the real implementation a long-running tool runs inside the
+ * Trigger.dev long-job task. GEN/KARD/RST tracks call this to plug in their
+ * actual handler; the user-facing handler in HANDLERS is a thin wrapper that
+ * enqueues the Trigger task.
+ */
+export function registerLongHandler(handler: LongToolHandler): void {
+  LONG_HANDLERS[handler.name] = handler;
+}
+
+export function getLongHandler(name: string): LongToolHandler | undefined {
+  return LONG_HANDLERS[name as ToolName];
+}
+
+/** Expose the active JobsRepo so trigger-invoking wrappers can stamp run ids. */
+export function getJobsRepo(): JobsRepo {
+  return resolveRepo();
 }
 
 // ------------------------------------------------------------------------
