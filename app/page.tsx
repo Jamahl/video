@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
+import { ChatPanel } from "@/components/chat/chat-panel";
 import { VideoPlayer, type MaskOverlay } from "@/components/video-player";
 import { SAMPLE_ASSETS } from "@/lib/fixtures/sample-assets";
 import { getSignedUrl, parseSupabaseUri, toSupabaseUri } from "@/lib/storage";
@@ -77,18 +78,10 @@ export default async function Home() {
 
       <section
         aria-label="Chat"
-        className="flex min-h-0 flex-col border-t border-border bg-card"
+        className="min-h-0 border-t border-border bg-card"
         data-region="chat"
       >
-        <div className="border-b border-border px-4 py-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Chat
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs text-muted-foreground">
-          Chat slot (FE-3)
-        </div>
-        <div className="border-t border-border p-3 text-xs text-muted-foreground">
-          Composer slot (FE-3)
-        </div>
+        <ChatPanel />
       </section>
     </div>
   );

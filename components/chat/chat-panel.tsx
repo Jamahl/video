@@ -1,0 +1,270 @@
+"use client";
+
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { Send, Sparkles } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  MOCK_EDIT_REGION_RECOLOR,
+  replayMockStream,
+} from "@/lib/fixtures/mock-events";
+import { cn } from "@/lib/utils";
+import type { ChatMessage } from "@/lib/chat/request";
+
+import { JobProgress } from "./job-progress";
+import { chatReducer, initialState } from "./reducer";
+import { parseSSE } from "./sse-parse";
+import type { ChatTurn } from "./types";
+
+const STUB_PROJECT_ID = "demo-project";
+
+export function ChatPanel() {
+  const [state, dispatch] = useReducer(chatReducer, initialState);
+  const [input, setInput] = useState("");
+  const [sending, setSending] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollerRef = useScrollPin(state.turns);
+
+  const send = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed || sending) return;
+      setSending(true);
+      setInput("");
+
+      const userId = crypto.randomUUID();
+      const assistantId = crypto.randomUUID();
+      dispatch({ type: "submit_user", id: userId, text: trimmed });
+      dispatch({ type: "start_assistant", id: assistantId });
+
+      const ctl = new AbortController();
+      abortRef.current = ctl;
+
+      const wireMessages: ChatMessage[] = [
+        { role: "user", content: trimmed },
+      ];
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            project_id: STUB_PROJECT_ID,
+            messages: wireMessages,
+          }),
+          signal: ctl.signal,
+        });
+        if (!res.ok || !res.body) {
+          const detail = await safeText(res);
+          dispatch({
+            type: "error",
+            turnId: assistantId,
+            message: `chat ${res.status}${detail ? `: ${detail}` : ""}`,
+          });
+          return;
+        }
+        for await (const ev of parseSSE(res.body, ctl.signal)) {
+          switch (ev.type) {
+            case "token":
+              dispatch({
+                type: "token",
+                turnId: assistantId,
+                delta: ev.delta,
+              });
+              break;
+            case "job":
+              dispatch({
+                type: "job_event",
+                turnId: assistantId,
+                event: ev.payload,
+              });
+              break;
+            case "message":
+              dispatch({
+                type: "final_message",
+                turnId: assistantId,
+                content: ev.content,
+              });
+              break;
+            case "error":
+              dispatch({
+                type: "error",
+                turnId: assistantId,
+                message: ev.message,
+              });
+              break;
+            case "done":
+              dispatch({ type: "end_turn", turnId: assistantId });
+              break;
+          }
+        }
+        dispatch({ type: "end_turn", turnId: assistantId });
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;
+        dispatch({
+          type: "error",
+          turnId: assistantId,
+          message: (err as Error).message,
+        });
+      } finally {
+        setSending(false);
+        abortRef.current = null;
+      }
+    },
+    [sending],
+  );
+
+  const replayMock = useCallback(async () => {
+    if (sending) return;
+    const userId = crypto.randomUUID();
+    const assistantId = crypto.randomUUID();
+    dispatch({
+      type: "submit_user",
+      id: userId,
+      text: "[demo] recolor jacket green",
+    });
+    dispatch({ type: "start_assistant", id: assistantId });
+    setSending(true);
+    try {
+      for await (const ev of replayMockStream(MOCK_EDIT_REGION_RECOLOR, {
+        speed: 12,
+      })) {
+        dispatch({ type: "job_event", turnId: assistantId, event: ev });
+      }
+      dispatch({
+        type: "final_message",
+        turnId: assistantId,
+        content:
+          "Recolor finished — verify_score 4.4. Ready as the next version.",
+      });
+    } finally {
+      dispatch({ type: "end_turn", turnId: assistantId });
+      setSending(false);
+    }
+  }, [sending]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center justify-between border-b border-border px-4 py-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <span>Chat</span>
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={replayMock}
+          disabled={sending}
+        >
+          <Sparkles data-icon="inline-start" />
+          Replay mock recolor
+        </Button>
+      </div>
+
+      <div
+        ref={scrollerRef}
+        className="min-h-0 flex-1 overflow-y-auto px-4 py-4"
+        data-region="chat-messages"
+      >
+        {state.turns.length === 0 ? (
+          <EmptyHint />
+        ) : (
+          <ol className="space-y-4">
+            {state.turns.map((t) => (
+              <li key={t.id}>
+                <Turn turn={t} />
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+
+      <form
+        className="flex items-center gap-2 border-t border-border px-3 py-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(input);
+        }}
+      >
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Type a message or drop a reference image…"
+          aria-label="Message"
+          className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+          disabled={sending}
+        />
+        <Button
+          type="submit"
+          variant="default"
+          size="sm"
+          disabled={sending || !input.trim()}
+          aria-label="Send"
+        >
+          <Send data-icon="inline-start" />
+          Send
+        </Button>
+      </form>
+    </div>
+  );
+}
+
+function Turn({ turn }: { turn: ChatTurn }) {
+  if (turn.role === "user") {
+    return (
+      <div
+        className="ml-auto max-w-[85%] rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground w-fit"
+        data-role="user"
+      >
+        {turn.text}
+      </div>
+    );
+  }
+  return (
+    <div className="max-w-[95%] text-sm" data-role="assistant">
+      {turn.text ? (
+        <p className="whitespace-pre-wrap text-foreground">{turn.text}</p>
+      ) : turn.pending && turn.jobs.length === 0 ? (
+        <p className="text-muted-foreground italic">Thinking…</p>
+      ) : null}
+      {turn.jobs.map((j) => (
+        <JobProgress key={j.jobId} job={j} />
+      ))}
+      {turn.error ? (
+        <p
+          className={cn(
+            "mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive",
+          )}
+        >
+          {turn.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function EmptyHint() {
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-1 text-xs text-muted-foreground">
+      <p>Start a chat or replay a mock stream to see progress lines.</p>
+      <p className="opacity-70">
+        Try “recolor the jacket green” or click <em>Replay mock recolor</em>.
+      </p>
+    </div>
+  );
+}
+
+function useScrollPin<T>(dep: T) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [dep]);
+  return ref;
+}
+
+async function safeText(res: Response): Promise<string> {
+  try {
+    return await res.text();
+  } catch {
+    return "";
+  }
+}
