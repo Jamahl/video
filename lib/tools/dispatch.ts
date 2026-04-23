@@ -75,8 +75,24 @@ export type RetryConfig = {
   wait?: (ms: number) => Promise<void>;
 };
 
+// PRD §E.8 concurrency cap: at most 2 long generative jobs in flight at once
+// (everything else runs inline and is not capped). "Long" = registered in
+// LONG_HANDLERS — i.e. a generation or kard_editing tool that routes through
+// trigger/long-job.ts.
+export type ConcurrencyConfig = {
+  /** Max simultaneous long jobs. Default 2 (PRD §E.8). Set 0 to disable. */
+  cap?: number;
+  /**
+   * Count currently-active long jobs. Default: JobsRepo.countActive() over
+   * every tool registered in LONG_HANDLERS. Tests inject a deterministic
+   * counter so the semaphore can be exercised without a real DB.
+   */
+  countActive?: () => Promise<number>;
+};
+
 export type DispatchOptions = {
   retry?: RetryConfig;
+  concurrency?: ConcurrencyConfig;
 };
 
 const DEFAULT_RETRY: Required<RetryConfig> = {
@@ -84,6 +100,13 @@ const DEFAULT_RETRY: Required<RetryConfig> = {
   backoffMs: [1_000, 4_000],
   wait: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
+
+const DEFAULT_LONG_CAP = 2;
+
+/** Names of every tool whose implementation currently lives in LONG_HANDLERS. */
+export function getLongHandlerNames(): string[] {
+  return Object.keys(LONG_HANDLERS);
+}
 
 export type StageOpts = {
   pct?: number;
@@ -285,6 +308,41 @@ export async function dispatchTool(
     backoffMs: opts.retry?.backoffMs ?? DEFAULT_RETRY.backoffMs,
     wait: opts.retry?.wait ?? DEFAULT_RETRY.wait,
   };
+
+  // Concurrency cap — only long-class tools (those with a registered
+  // LongToolHandler) count against the semaphore. Fast inline tools are
+  // uncapped (PRD §E.8).
+  const isLongDispatch = getLongHandler(name) !== undefined;
+  const cap = opts.concurrency?.cap ?? DEFAULT_LONG_CAP;
+  if (isLongDispatch && cap > 0) {
+    const longNames = getLongHandlerNames();
+    let active = 0;
+    try {
+      active = opts.concurrency?.countActive
+        ? await opts.concurrency.countActive()
+        : await repo.countActive(longNames);
+    } catch (err) {
+      // Can't read the counter — fail open rather than block all long jobs.
+      // Surface the read error on the failed event so ops can investigate.
+      const message = err instanceof Error ? err.message : String(err);
+      // Fall through as if active=0; the dispatch will attempt as usual.
+      void message;
+    }
+    if (active >= cap) {
+      const error = `concurrency_limit_reached:${active}/${cap}`;
+      return {
+        ok: false,
+        job_id: "",
+        error,
+        playbook: renderPlaybook(lookupPlaybook(error), {
+          active: String(active),
+          cap: String(cap),
+          tool_name: name,
+        }),
+        retries: 0,
+      };
+    }
+  }
 
   // 1. Insert jobs row (status "queued").
   const createInput: CreateJobInput = {

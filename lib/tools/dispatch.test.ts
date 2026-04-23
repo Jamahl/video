@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   clearHandlers,
   dispatchTool,
   registerHandler,
+  registerLongHandler,
   setJobsRepo,
   type DispatchContext,
   type HandlerContext,
@@ -407,6 +408,225 @@ describe("dispatchTool — retry loop (ORC-7, PRD §11)", () => {
     const res = await dispatchTool("hello", {}, ctx, NO_BACKOFF);
     expect(res.ok).toBe(false);
     expect(calls).toBe(1);
+    expect(res.retries).toBe(0);
+  });
+});
+
+describe("dispatchTool — concurrency cap (ORC-8, PRD §E.8)", () => {
+  it("blocks a long-tool dispatch when countActive ≥ cap, without creating a jobs row", async () => {
+    // Register a long handler so dispatchTool treats generate_video as long.
+    registerLongHandler({
+      name: "generate_video",
+      run: async (_args, c) => {
+        await c.emitStage("generating");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+    // Also register the user-facing handler path so dispatcher finds it at all.
+    registerHandler("generate_video", {
+      class: "generation",
+      run: async (_args, c) => {
+        await c.emitStage("queued");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+
+    const { ctx } = makeCtx(repo);
+    const res = await dispatchTool(
+      "generate_video",
+      { prompt: "hi", duration_s: 8, aspect_ratio: "9:16" },
+      ctx,
+      {
+        ...NO_BACKOFF,
+        concurrency: { cap: 2, countActive: async () => 2 },
+      },
+    );
+
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("concurrency_limit_reached:2/2");
+    expect(res.job_id).toBe("");
+    expect(res.retries).toBe(0);
+    expect(res.playbook).toMatch(/Already running 2\/2 long jobs/);
+    // No jobs row created — semaphore enforced pre-insert.
+    expect(repo.list()).toHaveLength(0);
+  });
+
+  it("allows dispatch when countActive < cap", async () => {
+    registerLongHandler({
+      name: "generate_video",
+      run: async (_a, c) => {
+        await c.emitStage("generating");
+        return { video_id: "out1", video_url: "u1" };
+      },
+    });
+    registerHandler("generate_video", {
+      class: "generation",
+      run: async (_a, c) => {
+        await c.emitStage("queued");
+        await c.emitStage("generating");
+        return { video_id: "out1", video_url: "u1" };
+      },
+    });
+
+    const counts: number[] = [];
+    const { ctx } = makeCtx(repo);
+    const res = await dispatchTool(
+      "generate_video",
+      { prompt: "hi", duration_s: 8, aspect_ratio: "9:16" },
+      ctx,
+      {
+        ...NO_BACKOFF,
+        concurrency: {
+          cap: 2,
+          countActive: async () => {
+            counts.push(1);
+            return 1;
+          },
+        },
+      },
+    );
+
+    expect(res.ok).toBe(true);
+    expect(counts).toHaveLength(1);
+    expect(repo.list()).toHaveLength(1);
+  });
+
+  it("does NOT enforce the cap for deterministic / inline tools (trim, transcribe, etc.)", async () => {
+    registerHandler("trim", {
+      class: "deterministic",
+      run: async (_a, c) => {
+        await c.emitStage("running");
+        return { video_id: "v2", video_url: "supabase://videos/v2.mp4" };
+      },
+    });
+    const counter = vi.fn(async () => 99); // pretend the world is saturated
+    const { ctx } = makeCtx(repo);
+    const res = await dispatchTool(
+      "trim",
+      { video_id: "v1", start_s: 0, end_s: 3 },
+      ctx,
+      {
+        ...NO_BACKOFF,
+        concurrency: { cap: 2, countActive: counter },
+      },
+    );
+    expect(res.ok).toBe(true);
+    expect(counter).not.toHaveBeenCalled();
+  });
+
+  it("counts against the cap per the JobsRepo.countActive filter (default: every LongHandler name)", async () => {
+    // Seed the repo with two already-running generate_video rows to exercise
+    // the default counter path (no `concurrency.countActive` override).
+    registerLongHandler({
+      name: "generate_video",
+      run: async (_a, c) => {
+        await c.emitStage("generating");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+    registerLongHandler({
+      name: "edit_region",
+      run: async (_a, c) => {
+        await c.emitStage("masking");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+    registerHandler("generate_video", {
+      class: "generation",
+      run: async (_a, c) => {
+        await c.emitStage("queued");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+
+    await repo.create({
+      project_id: "p1",
+      tool_name: "generate_video",
+      params_json: {},
+      status: "queued",
+    });
+    await repo.create({
+      project_id: "p1",
+      tool_name: "edit_region",
+      params_json: {},
+      status: "running",
+    });
+    // Terminal rows must not count.
+    const t = await repo.create({
+      project_id: "p1",
+      tool_name: "generate_video",
+      params_json: {},
+    });
+    await repo.updateStatus(t.id, "succeeded");
+
+    const { ctx } = makeCtx(repo);
+    const res = await dispatchTool(
+      "generate_video",
+      { prompt: "hi", duration_s: 8, aspect_ratio: "9:16" },
+      ctx,
+      NO_BACKOFF,
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe("concurrency_limit_reached:2/2");
+  });
+
+  it("cap=0 disables the semaphore entirely", async () => {
+    registerLongHandler({
+      name: "generate_video",
+      run: async (_a, c) => {
+        await c.emitStage("generating");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+    registerHandler("generate_video", {
+      class: "generation",
+      run: async (_a, c) => {
+        await c.emitStage("queued");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+    const { ctx } = makeCtx(repo);
+    const res = await dispatchTool(
+      "generate_video",
+      { prompt: "hi", duration_s: 8, aspect_ratio: "9:16" },
+      ctx,
+      {
+        ...NO_BACKOFF,
+        concurrency: { cap: 0, countActive: async () => 99 },
+      },
+    );
+    expect(res.ok).toBe(true);
+  });
+
+  it("concurrency_limit_reached is not retried by the retry loop", async () => {
+    registerLongHandler({
+      name: "generate_video",
+      run: async (_a, c) => {
+        await c.emitStage("generating");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+    registerHandler("generate_video", {
+      class: "generation",
+      run: async (_a, c) => {
+        await c.emitStage("queued");
+        return { video_id: "out", video_url: "u" };
+      },
+    });
+    const counter = vi.fn(async () => 5);
+    const { ctx } = makeCtx(repo);
+    const res = await dispatchTool(
+      "generate_video",
+      { prompt: "hi", duration_s: 8, aspect_ratio: "9:16" },
+      ctx,
+      {
+        retry: { maxRetries: 2, backoffMs: [0, 0], wait: async () => {} },
+        concurrency: { cap: 2, countActive: counter },
+      },
+    );
+    expect(res.ok).toBe(false);
+    // counter fires exactly once — dispatcher does not loop on the cap error.
+    expect(counter).toHaveBeenCalledTimes(1);
     expect(res.retries).toBe(0);
   });
 });

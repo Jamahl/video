@@ -8,6 +8,7 @@
 import type { Json } from "@/types/db";
 import type { JobStatus, LongJobMessage } from "@/lib/tools/types";
 import * as jobsRepo from "@/lib/repo/jobs";
+import { supabaseServer } from "@/lib/clients/supabase";
 
 export type CreateJobInput = {
   project_id: string;
@@ -34,6 +35,12 @@ export interface JobsRepo {
   setTriggerRunId(id: string, runId: string): Promise<void>;
   /** Bump retry_count + flip status to "retrying". Returns the new count. */
   incrementRetry(id: string): Promise<number>;
+  /**
+   * Count in-flight jobs (status not in {succeeded, failed}). When
+   * `toolNames` is provided, only those tool_name rows are counted.
+   * Dispatch uses this to enforce the long-job concurrency cap (ORC-8).
+   */
+  countActive(toolNames?: string[]): Promise<number>;
   getStageLogs(id: string): Promise<LongJobMessage[]>;
 }
 
@@ -77,6 +84,21 @@ export function repoJobsRepo(): JobsRepo {
     async incrementRetry(id) {
       const row = await jobsRepo.incrementRetry(id);
       return row.retry_count;
+    },
+    async countActive(toolNames) {
+      const sb = supabaseServer();
+      let q = sb
+        .from("jobs")
+        .select("id", { count: "exact", head: true })
+        .not("status", "in", "(succeeded,failed)");
+      if (toolNames && toolNames.length > 0) {
+        q = q.in("tool_name", toolNames);
+      }
+      const { count, error } = await q;
+      if (error) {
+        throw new Error(`jobs.countActive failed: ${error.message}`);
+      }
+      return count ?? 0;
     },
     async getStageLogs(id) {
       const row = await jobsRepo.getJob(id);
@@ -170,6 +192,17 @@ export class InMemoryJobsRepo implements JobsRepo {
     row.retry_count += 1;
     row.status = "retrying";
     return row.retry_count;
+  }
+
+  async countActive(toolNames?: string[]) {
+    const filter = toolNames && toolNames.length > 0 ? new Set(toolNames) : null;
+    let count = 0;
+    for (const row of this.rows.values()) {
+      if (row.status === "succeeded" || row.status === "failed") continue;
+      if (filter && !filter.has(row.tool_name)) continue;
+      count++;
+    }
+    return count;
   }
 
   async getStageLogs(id: string) {
