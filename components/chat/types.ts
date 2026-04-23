@@ -29,6 +29,7 @@ export type ChatAction =
   | { type: "start_assistant"; id: string }
   | { type: "token"; turnId: string; delta: string }
   | { type: "job_event"; turnId: string; event: LongJobMessage }
+  | { type: "realtime_job_event"; event: LongJobMessage }
   | { type: "final_message"; turnId: string; content: string }
   | { type: "end_turn"; turnId: string }
   | { type: "error"; turnId: string; message: string }

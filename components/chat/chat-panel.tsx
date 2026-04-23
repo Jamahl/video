@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { Send, Sparkles } from "lucide-react";
+import { Radio, Send, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -14,9 +14,16 @@ import type { ChatMessage } from "@/lib/chat/request";
 import { JobProgress } from "./job-progress";
 import { chatReducer, initialState } from "./reducer";
 import { parseSSE } from "./sse-parse";
-import type { ChatTurn } from "./types";
+import type { ChatState, ChatTurn } from "./types";
+import { useJobRealtime } from "./use-job-realtime";
 
 const STUB_PROJECT_ID = "demo-project";
+
+// FE-9 dev smoke: only rendered when running on localhost so we don't ship
+// the broadcast trigger to anything that looks like a real environment.
+const isLocalhost =
+  typeof window !== "undefined" &&
+  /^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/.test(window.location.hostname);
 
 export function ChatPanel() {
   const [state, dispatch] = useReducer(chatReducer, initialState);
@@ -24,6 +31,12 @@ export function ChatPanel() {
   const [sending, setSending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollerRef = useScrollPin(state.turns);
+
+  const activeJobIds = collectActiveJobIds(state);
+  useJobRealtime({
+    activeJobIds,
+    onEvent: (msg) => dispatch({ type: "realtime_job_event", event: msg }),
+  });
 
   const send = useCallback(
     async (text: string) => {
@@ -113,6 +126,66 @@ export function ChatPanel() {
     [sending],
   );
 
+  const smokeRealtime = useCallback(async () => {
+    if (sending) return;
+    const userId = crypto.randomUUID();
+    const assistantId = crypto.randomUUID();
+    const jobId = `smoke-${crypto.randomUUID()}`;
+    dispatch({
+      type: "submit_user",
+      id: userId,
+      text: "[smoke] kick a synthetic Realtime broadcast",
+    });
+    dispatch({ type: "start_assistant", id: assistantId });
+    // Seed the JobThread via SSE-style action so the Realtime hook will
+    // attach to this jobId. Subsequent stage events arrive via Realtime.
+    dispatch({
+      type: "job_event",
+      turnId: assistantId,
+      event: {
+        job_id: jobId,
+        tool_name: "edit_region",
+        event: "started",
+        message: "Listening on jobChannel — broadcasting from server…",
+        ts: new Date().toISOString(),
+      },
+    });
+    setSending(true);
+    try {
+      const res = await fetch("/api/dev/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          job_id: jobId,
+          tool_name: "edit_region",
+          count: 5,
+          interval_ms: 600,
+        }),
+      });
+      if (!res.ok) {
+        dispatch({
+          type: "error",
+          turnId: assistantId,
+          message: `broadcast ${res.status}`,
+        });
+        return;
+      }
+      dispatch({
+        type: "final_message",
+        turnId: assistantId,
+        content:
+          "Broadcast sent. Stages above arrived via Supabase Realtime.",
+      });
+    } finally {
+      // Don't end_turn yet — let the realtime "completed" event flip status.
+      // After ~5s nothing more will arrive; flip to allow new sends.
+      setTimeout(() => {
+        dispatch({ type: "end_turn", turnId: assistantId });
+        setSending(false);
+      }, 4_500);
+    }
+  }, [sending]);
+
   const replayMock = useCallback(async () => {
     if (sending) return;
     const userId = crypto.randomUUID();
@@ -146,15 +219,29 @@ export function ChatPanel() {
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between border-b border-border px-4 py-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
         <span>Chat</span>
-        <Button
-          variant="ghost"
-          size="xs"
-          onClick={replayMock}
-          disabled={sending}
-        >
-          <Sparkles data-icon="inline-start" />
-          Replay mock recolor
-        </Button>
+        <div className="flex items-center gap-1">
+          {isLocalhost ? (
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={smokeRealtime}
+              disabled={sending}
+              title="Open jobChannel and push 5 events from /api/_dev/broadcast"
+            >
+              <Radio data-icon="inline-start" />
+              Smoke Realtime
+            </Button>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={replayMock}
+            disabled={sending}
+          >
+            <Sparkles data-icon="inline-start" />
+            Replay mock recolor
+          </Button>
+        </div>
       </div>
 
       <div
@@ -267,4 +354,15 @@ async function safeText(res: Response): Promise<string> {
   } catch {
     return "";
   }
+}
+
+function collectActiveJobIds(state: ChatState): string[] {
+  const ids: string[] = [];
+  for (const t of state.turns) {
+    if (t.role !== "assistant") continue;
+    for (const j of t.jobs) {
+      if (j.status === "running") ids.push(j.jobId);
+    }
+  }
+  return ids;
 }
