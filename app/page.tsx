@@ -1,13 +1,21 @@
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
-import { ChatPanel } from "@/components/chat/chat-panel";
-import { VideoPlayer, type MaskOverlay } from "@/components/video-player";
-import { SAMPLE_ASSETS } from "@/lib/fixtures/sample-assets";
-import { getSignedUrl, parseSupabaseUri, toSupabaseUri } from "@/lib/storage";
 
-// Resolves a fixture's supabase:// URI to a signed playback URL via DB-3.
-// Force dynamic so each request signs a fresh URL.
+import { ChatPanel } from "@/components/chat/chat-panel";
+import { PlayerVersionsRow } from "@/components/player-versions-row";
+import {
+  pickInitialCurrent,
+  serializeVersionTree,
+} from "@/components/version-tree-serialize";
+import type { MaskOverlay } from "@/components/video-player";
+import { getVersionTree } from "@/lib/repo/version-tree";
+import { signStorageKey } from "@/lib/storage";
+
+// Tree fetch + signed URLs run per request; signed URLs only live an hour.
 export const dynamic = "force-dynamic";
+
+// DB-6 seed project.
+const DEMO_PROJECT_ID = "00000000-0000-0000-0000-0000000f1xde";
 
 // Synthetic mask demo so the overlay toggle has something to render before
 // MASK-4 wires real masks. Half-opacity green rectangle = "jacket" region.
@@ -20,21 +28,48 @@ const DEMO_MASK: MaskOverlay = {
   opacity: 0.7,
 };
 
-async function resolveSamplePlaybackUrl(): Promise<string | null> {
-  const sample = SAMPLE_ASSETS[0];
-  const uri = toSupabaseUri(sample.bucket, sample.object_path);
-  const parsed = parseSupabaseUri(uri);
-  if (!parsed) return null;
-  try {
-    return await getSignedUrl(parsed.bucket, parsed.path);
-  } catch {
-    // Fixture not seeded yet (DB-3 ships helpers; seeding is a follow-up).
-    return null;
-  }
-}
+type SearchParams = Promise<{
+  project_id?: string | string[];
+}>;
 
-export default async function Home() {
-  const src = await resolveSamplePlaybackUrl();
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
+  const sp = await searchParams;
+  const projectId =
+    typeof sp.project_id === "string" ? sp.project_id : DEMO_PROJECT_ID;
+
+  let signedUrls: Record<string, string> = {};
+  let serialized = { roots: [], order: [], nodes: {} } as ReturnType<
+    typeof serializeVersionTree
+  >;
+  let initialCurrentId: string | null = null;
+  try {
+    const tree = await getVersionTree(projectId);
+    const entries = await Promise.all(
+      Object.values(tree.nodes).map(async ({ video }) => {
+        if (!video.storage_key) return [video.id, null] as const;
+        try {
+          const url = await signStorageKey(video.storage_key);
+          return [video.id, url] as const;
+        } catch {
+          return [video.id, null] as const;
+        }
+      }),
+    );
+    signedUrls = Object.fromEntries(
+      entries.filter(([, u]) => u !== null) as [string, string][],
+    );
+    serialized = serializeVersionTree(tree, (id) =>
+      Boolean(signedUrls[id]),
+    );
+    initialCurrentId = pickInitialCurrent(tree);
+  } catch {
+    // Project missing or DB unreachable — fall through to empty state.
+  }
+
   return (
     <div
       className="grid h-dvh w-screen grid-rows-[auto_minmax(0,1fr)_minmax(240px,38%)] bg-background text-foreground"
@@ -48,33 +83,12 @@ export default async function Home() {
         </Button>
       </header>
 
-      <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_320px] divide-x divide-border">
-        <section
-          aria-label="Player"
-          className="flex min-h-0 items-center justify-center bg-zinc-950 p-6"
-          data-region="player"
-        >
-          <VideoPlayer
-            src={src}
-            maskOverlay={DEMO_MASK}
-            className="max-w-3xl"
-            emptyLabel="No video loaded — seed fixtures bucket to preview SAMPLE_ASSETS."
-          />
-        </section>
-
-        <aside
-          aria-label="Versions"
-          className="flex min-h-0 flex-col bg-card"
-          data-region="versions"
-        >
-          <div className="border-b border-border px-4 py-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            Versions
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs text-muted-foreground">
-            Version tree slot (FE-4)
-          </div>
-        </aside>
-      </div>
+      <PlayerVersionsRow
+        tree={serialized}
+        signedUrls={signedUrls}
+        initialCurrentId={initialCurrentId}
+        maskOverlay={DEMO_MASK}
+      />
 
       <section
         aria-label="Chat"
