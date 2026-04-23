@@ -1,26 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 
-// server-only throws outside a server bundle. Stub before importing depth.ts.
-vi.mock("server-only", () => ({}));
-// Don't exercise the real clients in unit tests.
-vi.mock("@/lib/clients/replicate", () => ({ replicate: () => ({ run: vi.fn() }) }));
-vi.mock("@/lib/clients/supabase", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/clients/supabase")>(
-    "@/lib/clients/supabase",
-  );
-  return {
-    ...actual,
-    supabaseServer: () => ({
-      storage: {
-        from: () => ({
-          upload: vi.fn(),
-          createSignedUrl: vi.fn(),
-        }),
-      },
-    }),
-  };
-});
-
 import {
   DEPTH_ANY_VIDEO_MODEL,
   DEPTH_ANY_VIDEO_REF,
@@ -29,24 +8,37 @@ import {
   coerceOutputUrl,
   runDepthAnyVideo,
 } from "./depth";
-import { SIGNED_URL_TTL_SECONDS } from "@/lib/clients/supabase";
+import { BUCKETS, SIGNED_URL_TTL_SECONDS } from "@/lib/clients/supabase";
+import type { UploadResult } from "@/lib/storage";
+
+function makeUploadResult(path: string): UploadResult {
+  return {
+    bucket: BUCKETS.depth,
+    path,
+    fullPath: `${BUCKETS.depth}/${path}`,
+    supabaseUri: `supabase://${BUCKETS.depth}/${path}`,
+    storageKey: `${BUCKETS.depth}/${path}`,
+  };
+}
+
+function makeDeps(overrides: Parameters<typeof runDepthAnyVideo>[1] = {}) {
+  const runModel = vi.fn().mockResolvedValue("https://replicate.example/out.mp4");
+  const fetchOutput = vi.fn().mockResolvedValue(new ArrayBuffer(16));
+  const upload = vi
+    .fn()
+    .mockImplementation(async (path: string) => makeUploadResult(path));
+  const sign = vi.fn().mockResolvedValue("https://signed.example/depth.mp4");
+  return {
+    runModel,
+    fetchOutput,
+    upload,
+    sign,
+    randomId: () => "fixed-id",
+    ...overrides,
+  };
+}
 
 describe("runDepthAnyVideo", () => {
-  function makeDeps(overrides: Parameters<typeof runDepthAnyVideo>[1] = {}) {
-    const runModel = vi.fn().mockResolvedValue("https://replicate.example/out.mp4");
-    const fetchOutput = vi.fn().mockResolvedValue(new ArrayBuffer(16));
-    const upload = vi.fn().mockResolvedValue(undefined);
-    const createSignedUrl = vi.fn().mockResolvedValue("https://signed.example/out.mp4");
-    return {
-      runModel,
-      fetchOutput,
-      upload,
-      createSignedUrl,
-      randomId: () => "fixed-id",
-      ...overrides,
-    };
-  }
-
   it("pins the Depth-Any-Video model + version", () => {
     expect(DEPTH_ANY_VIDEO_MODEL).toBe("chenxwh/depth-any-video");
     expect(DEPTH_ANY_VIDEO_VERSION).toMatch(/^[0-9a-f]{64}$/);
@@ -55,7 +47,7 @@ describe("runDepthAnyVideo", () => {
     );
   });
 
-  it("submits a video-mode call with defaults and uploads output to the depth bucket", async () => {
+  it("runs the pinned model in video mode and uploads via uploadObject to the depth bucket", async () => {
     const deps = makeDeps();
     const res = await runDepthAnyVideo(
       { videoUrl: "https://fixtures.example/in.mp4" },
@@ -76,13 +68,15 @@ describe("runDepthAnyVideo", () => {
       expect.any(ArrayBuffer),
       "video/mp4",
     );
-    expect(deps.createSignedUrl).toHaveBeenCalledWith(
+    expect(deps.sign).toHaveBeenCalledWith(
       "fixed-id/depth.mp4",
       SIGNED_URL_TTL_SECONDS.playback,
     );
     expect(res).toEqual({
-      depthAssetUrl: "https://signed.example/out.mp4",
-      storageKey: "fixed-id/depth.mp4",
+      depthAssetUrl: "https://signed.example/depth.mp4",
+      storageKey: `${BUCKETS.depth}/fixed-id/depth.mp4`,
+      path: "fixed-id/depth.mp4",
+      bucket: BUCKETS.depth,
       modelRef: DEPTH_ANY_VIDEO_REF,
       modelVersion: DEPTH_ANY_VIDEO_VERSION,
     });
@@ -103,7 +97,7 @@ describe("runDepthAnyVideo", () => {
     ).rejects.toBeInstanceOf(DepthRunError);
   });
 
-  it("wraps replicate errors as DepthRunError with code", async () => {
+  it("wraps replicate errors as DepthRunError with depth_api_failed code", async () => {
     const deps = makeDeps({
       runModel: vi.fn().mockRejectedValue(new Error("boom")),
     });
@@ -117,9 +111,7 @@ describe("runDepthAnyVideo", () => {
   });
 
   it("fails when replicate returns no usable output", async () => {
-    const deps = makeDeps({
-      runModel: vi.fn().mockResolvedValue({}),
-    });
+    const deps = makeDeps({ runModel: vi.fn().mockResolvedValue({}) });
     await expect(
       runDepthAnyVideo({ videoUrl: "https://x/in.mp4" }, deps),
     ).rejects.toBeInstanceOf(DepthRunError);
@@ -128,6 +120,15 @@ describe("runDepthAnyVideo", () => {
   it("surfaces upload failures as DepthRunError", async () => {
     const deps = makeDeps({
       upload: vi.fn().mockRejectedValue(new Error("supabase 500")),
+    });
+    await expect(
+      runDepthAnyVideo({ videoUrl: "https://x/in.mp4" }, deps),
+    ).rejects.toBeInstanceOf(DepthRunError);
+  });
+
+  it("surfaces signing failures as DepthRunError", async () => {
+    const deps = makeDeps({
+      sign: vi.fn().mockRejectedValue(new Error("signed url 500")),
     });
     await expect(
       runDepthAnyVideo({ videoUrl: "https://x/in.mp4" }, deps),

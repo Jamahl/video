@@ -2,16 +2,18 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 
 import { replicate } from "@/lib/clients/replicate";
+import { BUCKETS } from "@/lib/clients/supabase";
 import {
-  BUCKETS,
-  SIGNED_URL_TTL_SECONDS,
-  supabaseServer,
-} from "@/lib/clients/supabase";
+  defaultTtlSeconds,
+  getSignedUrl,
+  uploadObject,
+  type UploadResult,
+} from "@/lib/storage";
 
 // PRD §5 Stage 3.5 lists "Depth-Anything v2 or Marigold (Replicate)".
 // The Depth-Anything v2 weights on Replicate are image-only (e.g. chenxwh/depth-anything-v2).
 // chenxwh/depth-any-video (NeurIPS 2024) is the video-native evolution of the same line
-// and is the correct pin for per-frame video depth. Rationale is repeated in the PR README.
+// and is the correct pin for per-frame video depth. See docs/sg-1-pr-readme.md.
 export const DEPTH_ANY_VIDEO_MODEL = "chenxwh/depth-any-video";
 export const DEPTH_ANY_VIDEO_VERSION =
   "4055afe2aba32ab3d2dbccc4fabb240bf643db7fe56f33c1f9535d948b219495";
@@ -27,6 +29,8 @@ export type DepthRunInput = {
 export type DepthRunResult = {
   depthAssetUrl: string;
   storageKey: string;
+  path: string;
+  bucket: typeof BUCKETS.depth;
   modelRef: typeof DEPTH_ANY_VIDEO_REF;
   modelVersion: typeof DEPTH_ANY_VIDEO_VERSION;
 };
@@ -34,10 +38,9 @@ export type DepthRunResult = {
 export type DepthRunDeps = {
   runModel?: (ref: string, opts: { input: object }) => Promise<unknown>;
   fetchOutput?: (url: string) => Promise<ArrayBuffer>;
-  upload?: (key: string, body: ArrayBuffer, contentType: string) => Promise<void>;
-  createSignedUrl?: (key: string, ttlSeconds: number) => Promise<string>;
+  upload?: (path: string, body: ArrayBuffer, contentType: string) => Promise<UploadResult>;
+  sign?: (path: string, ttlSeconds: number) => Promise<string>;
   randomId?: () => string;
-  now?: () => Date;
 };
 
 export class DepthRunError extends Error {
@@ -60,11 +63,11 @@ export async function runDepthAnyVideo(
   const runModel = deps.runModel ?? defaultRunModel;
   const fetchOutput = deps.fetchOutput ?? defaultFetchOutput;
   const upload = deps.upload ?? defaultUpload;
-  const createSignedUrl = deps.createSignedUrl ?? defaultCreateSignedUrl;
+  const sign = deps.sign ?? defaultSign;
   const newId = deps.randomId ?? randomUUID;
 
   const id = newId();
-  const storageKey = `${id}/depth.mp4`;
+  const path = `${id}/depth.mp4`;
 
   let raw: unknown;
   try {
@@ -90,22 +93,25 @@ export async function runDepthAnyVideo(
     throw new DepthRunError("failed to download depth output", err);
   }
 
+  let uploaded: UploadResult;
   try {
-    await upload(storageKey, body, "video/mp4");
+    uploaded = await upload(path, body, "video/mp4");
   } catch (err) {
     throw new DepthRunError("failed to upload depth asset", err);
   }
 
   let depthAssetUrl: string;
   try {
-    depthAssetUrl = await createSignedUrl(storageKey, SIGNED_URL_TTL_SECONDS.playback);
+    depthAssetUrl = await sign(uploaded.path, defaultTtlSeconds(BUCKETS.depth));
   } catch (err) {
     throw new DepthRunError("failed to sign depth asset url", err);
   }
 
   return {
     depthAssetUrl,
-    storageKey,
+    storageKey: uploaded.storageKey,
+    path: uploaded.path,
+    bucket: BUCKETS.depth,
     modelRef: DEPTH_ANY_VIDEO_REF,
     modelVersion: DEPTH_ANY_VIDEO_VERSION,
   };
@@ -148,23 +154,13 @@ async function defaultFetchOutput(url: string): Promise<ArrayBuffer> {
 }
 
 async function defaultUpload(
-  key: string,
+  path: string,
   body: ArrayBuffer,
   contentType: string,
-): Promise<void> {
-  const { error } = await supabaseServer()
-    .storage.from(BUCKETS.depth)
-    .upload(key, body, { contentType, upsert: true });
-  if (error) throw error;
+): Promise<UploadResult> {
+  return uploadObject(BUCKETS.depth, path, body, { contentType, upsert: true });
 }
 
-async function defaultCreateSignedUrl(
-  key: string,
-  ttlSeconds: number,
-): Promise<string> {
-  const { data, error } = await supabaseServer()
-    .storage.from(BUCKETS.depth)
-    .createSignedUrl(key, ttlSeconds);
-  if (error || !data) throw error ?? new Error("no signed url returned");
-  return data.signedUrl;
+async function defaultSign(path: string, ttlSeconds: number): Promise<string> {
+  return getSignedUrl(BUCKETS.depth, path, { expiresIn: ttlSeconds });
 }
