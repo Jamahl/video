@@ -60,12 +60,12 @@ async function main() {
       duration_s: 3,
       aspect_ratio: "16:9",
       source_type: "upload",
+      thumb_url: null,
       shot_metadata_json: {} as Json,
       created_at: new Date().toISOString(),
       parent_id: null,
       prompt: null,
       subject_lora_url: null,
-      thumb_url: null,
     };
     const repo = memoryVideosRepo([fakeVideo]);
     const t0 = Date.now();
