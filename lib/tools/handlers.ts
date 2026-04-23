@@ -1,29 +1,33 @@
 // Default handler registrations for every tool in the frozen registry.
 //
-// Each class is wired to a stub the specialist tracks (DET/INTEL/GEN/KARD/MASK)
-// will replace via registerHandler() as their real implementations land. The
-// important contract this file enforces today:
+// Two registries:
+//   HANDLERS       — user-facing, called by /api/chat via dispatchTool.
+//                    Intelligence/deterministic tools run inline here.
+//                    Generation/kard_editing tools point at a Trigger.dev
+//                    wrapper (lib/tools/long-invoke.ts) that enqueues the
+//                    long-job task in trigger/long-job.ts.
+//   LONG_HANDLERS  — per-tool implementations executed *inside* the long-job
+//                    Trigger.dev task. GEN/KARD/RST tracks replace the stubs
+//                    via registerLongHandler() as their real impl lands.
 //
-//   - every PRD tool is registered, so /api/chat never returns "no_handler_registered"
-//   - each handler calls emitStage() at least once (silent stages banned)
-//   - sync handlers (intelligence + deterministic) fail loudly with
-//     handler_not_implemented so stub output can't ship into KARD inputs
-//   - long-job handlers (generation + kard_editing) fail loudly until ORC-4
-//     provides the Trigger.dev task that fulfills LongToolHandler
+// This file makes sure every PRD tool is registered in both registries so
+// /api/chat never returns "no_handler_registered" and the Trigger task never
+// returns "no_long_handler_registered".
 
 import { TOOLS, type ToolName } from "@/lib/tools/schemas";
 import {
   registerHandler,
+  registerLongHandler,
   type HandlerContext,
   type HandlerEntry,
   type HandlerFn,
+  type LongToolHandler,
 } from "@/lib/tools/dispatch";
+import { makeTriggerHandlerEntry } from "@/lib/tools/long-invoke";
 import type { ToolClass } from "@/lib/tools/types";
 
-// ----- Stage suggestions per tool (used for the default first emitStage) -----
-//
-// When a tool has no real handler yet we still write a sensible stage name to
-// jobs.stage_logs_json so the FE sees the pipeline shape from day one.
+// ----- Sensible first stage per tool so jobs.stage_logs_json records the
+//       pipeline shape even while real handlers are still being built.
 
 const FIRST_STAGE: Partial<Record<ToolName, string>> = {
   describe_video: "running",
@@ -56,13 +60,11 @@ const helloHandler: HandlerFn = async (args, ctx: HandlerContext) => {
   return { echo, ts: new Date().toISOString() };
 };
 
-// ----- Stubs for every real tool. Throw handler_not_implemented AFTER emitting
-//       one stage so the silent-stage contract is still exercised during tests.
+// ----- Inline stubs for sync tools (intelligence + deterministic). Throw
+//       handler_not_implemented AFTER emitting one stage so the silent-stage
+//       contract is still exercised during tests.
 
-function makeNotImplementedStub(
-  name: ToolName,
-  klass: ToolClass,
-): HandlerEntry {
+function makeInlineStub(name: ToolName, klass: ToolClass): HandlerEntry {
   return {
     class: klass,
     run: async (_args, ctx) => {
@@ -75,6 +77,25 @@ function makeNotImplementedStub(
   };
 }
 
+// ----- Long-handler stubs (run inside the Trigger.dev long-job task).
+//       Same shape as the inline stub but the dispatcher-side wrapper points
+//       at `long-job`, not at this function directly.
+
+function makeLongStub(name: ToolName): LongToolHandler {
+  return {
+    name,
+    run: async (_args, ctx) => {
+      const firstStage = FIRST_STAGE[name] ?? "generating";
+      await ctx.emitStage(firstStage, {
+        message: `${name} long-handler not implemented — awaiting ${trackFor(
+          TOOLS[name].class,
+        )} track`,
+      });
+      throw new Error(`long_handler_not_implemented:${name}`);
+    },
+  };
+}
+
 function trackFor(klass: ToolClass): string {
   switch (klass) {
     case "intelligence":
@@ -82,11 +103,13 @@ function trackFor(klass: ToolClass): string {
     case "deterministic":
       return "DET";
     case "generation":
-      return "GEN + ORC-4";
+      return "GEN";
     case "kard_editing":
-      return "KARD/RST + ORC-4";
+      return "KARD/RST";
   }
 }
+
+const LONG_CLASSES = new Set<ToolClass>(["generation", "kard_editing"]);
 
 // ----- Public entry point ----------------------------------------------------
 
@@ -100,7 +123,16 @@ export function registerDefaultHandlers(force = false): void {
 
   for (const name of Object.keys(TOOLS) as ToolName[]) {
     const klass = TOOLS[name].class;
-    registerHandler(name, makeNotImplementedStub(name, klass));
+    if (LONG_CLASSES.has(klass)) {
+      // User-facing handler → trigger the long-job task. The wrapper emits
+      // `stage: "queued"` so the silent-stage rule is satisfied.
+      registerHandler(name, makeTriggerHandlerEntry(name, klass));
+      // Long-handler registry → the actual impl the task runs. Stubbed here
+      // until GEN/KARD/RST ship real implementations.
+      registerLongHandler(makeLongStub(name));
+    } else {
+      registerHandler(name, makeInlineStub(name, klass));
+    }
   }
 }
 

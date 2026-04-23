@@ -31,6 +31,7 @@ export interface JobsRepo {
   create(input: CreateJobInput): Promise<{ id: string }>;
   appendStageLog(id: string, message: LongJobMessage): Promise<void>;
   updateStatus(id: string, status: JobStatus, patch?: StatusPatch): Promise<void>;
+  setTriggerRunId(id: string, runId: string): Promise<void>;
   getStageLogs(id: string): Promise<LongJobMessage[]>;
 }
 
@@ -68,6 +69,9 @@ export function repoJobsRepo(): JobsRepo {
         cogs_usd: patch.cogs_usd ?? undefined,
       });
     },
+    async setTriggerRunId(id, runId) {
+      await jobsRepo.setTriggerRunId(id, runId);
+    },
     async getStageLogs(id) {
       const row = await jobsRepo.getJob(id);
       if (!row) return [];
@@ -92,6 +96,7 @@ type MemoryRow = {
   stage_logs_json: LongJobMessage[];
   patch: StatusPatch;
   parent_job_id?: string;
+  trigger_run_id?: string;
   started_at?: string;
   finished_at?: string;
 };
@@ -143,6 +148,12 @@ export class InMemoryJobsRepo implements JobsRepo {
     }
     row.status = status;
     row.patch = { ...row.patch, ...patch };
+  }
+
+  async setTriggerRunId(id: string, runId: string) {
+    const row = this.rows.get(id);
+    if (!row) throw new Error(`no such job ${id}`);
+    row.trigger_run_id = runId;
   }
 
   async getStageLogs(id: string) {
