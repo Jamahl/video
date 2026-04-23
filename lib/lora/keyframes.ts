@@ -63,8 +63,9 @@ export async function extractKeyframesFromUrl(
   try {
     const videoPath = join(workDir, "source.mp4");
     await downloadToFile(videoUrl, videoPath);
-    const { default: ffmpegInstaller } = await import("@ffmpeg-installer/ffmpeg");
-    const ffmpegPath = ffmpegInstaller.path;
+    const { default: ffmpegStaticPath } = await import("ffmpeg-static");
+    if (!ffmpegStaticPath) throw new Error("ffmpeg-static binary path unresolved");
+    const ffmpegPath = ffmpegStaticPath;
 
     const frames: Keyframe[] = [];
     for (let i = 0; i < timestamps.length; i++) {
