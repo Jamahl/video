@@ -12,8 +12,19 @@ import {
   LONG_JOB_TASK_ID,
   makeTriggerHandlerEntry,
   type LongJobTaskPayload,
+  type RunSnapshot,
 } from "./long-invoke";
 import type { LongJobMessage } from "./types";
+
+function scriptedSubscribe(
+  snapshots: RunSnapshot[],
+): (id: string) => AsyncIterable<RunSnapshot> {
+  return () => ({
+    async *[Symbol.asyncIterator]() {
+      for (const s of snapshots) yield s;
+    },
+  });
+}
 
 let repo: InMemoryJobsRepo;
 
@@ -37,7 +48,7 @@ function makeCtx() {
 describe("makeTriggerHandlerEntry", () => {
   it("triggers the long-job task with the full payload, stamps trigger_run_id, and returns the task output", async () => {
     const triggerCalls: Array<{ id: string; payload: LongJobTaskPayload }> = [];
-    const pollCalls: string[] = [];
+    const subscribeCalls: string[] = [];
 
     registerHandler(
       "generate_video",
@@ -46,16 +57,20 @@ describe("makeTriggerHandlerEntry", () => {
           triggerCalls.push({ id, payload });
           return { id: "run_123" };
         },
-        pollFn: async (id) => {
-          pollCalls.push(id);
-          return {
-            status: "COMPLETED",
-            output: {
-              video_id: "out1",
-              video_url: "supabase://videos/out1.mp4",
-              thumb_url: "supabase://thumbs/out1.jpg",
+        subscribeFn: (runId) => {
+          subscribeCalls.push(runId);
+          return scriptedSubscribe([
+            { status: "EXECUTING" },
+            { status: "EXECUTING" },
+            {
+              status: "COMPLETED",
+              output: {
+                video_id: "out1",
+                video_url: "supabase://videos/out1.mp4",
+                thumb_url: "supabase://thumbs/out1.jpg",
+              },
             },
-          };
+          ])(runId);
         },
       }),
     );
@@ -88,8 +103,8 @@ describe("makeTriggerHandlerEntry", () => {
       duration_s: 8,
     });
 
-    // runs.poll called with the run id.
-    expect(pollCalls).toEqual(["run_123"]);
+    // runs.subscribeToRun called with the run id.
+    expect(subscribeCalls).toEqual(["run_123"]);
 
     // jobs row captured the trigger_run_id and the final output_url.
     const row = repo.get(res.job_id)!;
@@ -109,10 +124,10 @@ describe("makeTriggerHandlerEntry", () => {
       "edit_region",
       makeTriggerHandlerEntry("edit_region", "kard_editing", {
         triggerFn: async () => ({ id: "run_fail" }),
-        pollFn: async () => ({
-          status: "FAILED",
-          error: { message: "vace timeout" },
-        }),
+        subscribeFn: scriptedSubscribe([
+          { status: "EXECUTING" },
+          { status: "FAILED", error: { message: "vace timeout" } },
+        ]),
       }),
     );
 
@@ -141,7 +156,7 @@ describe("makeTriggerHandlerEntry", () => {
       "generate_video",
       makeTriggerHandlerEntry("generate_video", "generation", {
         triggerFn: async () => ({ id: "run_timeout" }),
-        pollFn: async () => ({ status: "TIMED_OUT" }),
+        subscribeFn: scriptedSubscribe([{ status: "TIMED_OUT" }]),
       }),
     );
     const { ctx } = makeCtx();
@@ -152,5 +167,35 @@ describe("makeTriggerHandlerEntry", () => {
     );
     expect(res.ok).toBe(false);
     expect(res.error).toBe("trigger_run_timed_out");
+  });
+
+  it("short-circuits on the first terminal status in the subscription stream", async () => {
+    let pastTerminal = 0;
+    registerHandler(
+      "generate_video",
+      makeTriggerHandlerEntry("generate_video", "generation", {
+        triggerFn: async () => ({ id: "run_fast" }),
+        subscribeFn: () => ({
+          async *[Symbol.asyncIterator]() {
+            yield { status: "EXECUTING" } as RunSnapshot;
+            yield {
+              status: "COMPLETED",
+              output: { video_id: "out1", video_url: "supabase://videos/out1.mp4" },
+            } as RunSnapshot;
+            // These extra snapshots must not be pulled once terminal lands.
+            pastTerminal++;
+            yield { status: "COMPLETED" } as RunSnapshot;
+          },
+        }),
+      }),
+    );
+    const { ctx } = makeCtx();
+    const res = await dispatchTool(
+      "generate_video",
+      { prompt: "hi", duration_s: 8, aspect_ratio: "9:16" },
+      ctx,
+    );
+    expect(res.ok).toBe(true);
+    expect(pastTerminal).toBe(0);
   });
 });
