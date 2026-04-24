@@ -28,6 +28,7 @@ import { maskObjectHandler } from "@/lib/tools/handlers/mask-object";
 import type { ToolClass } from "@/lib/tools/types";
 import { generateVideoLongHandler } from "@/lib/tools/handlers/generate-video";
 import { registerDetHandlers } from "@/lib/det/handlers/register";
+import { editRegionLongHandler } from "@/lib/kard/edit-region";
 
 // ----- Sensible first stage per tool so jobs.stage_logs_json records the
 //       pipeline shape even while real handlers are still being built.
@@ -140,6 +141,9 @@ export function registerDefaultHandlers(force = false): void {
 
   // GEN track real implementations — replace the generation-class stubs.
   registerLongHandler(generateVideoLongHandler);
+  // KARD-7: edit_region long-handler runs the full KARD pipeline inside
+  // the long-job task. User-facing handler stays the trigger wrapper.
+  registerLongHandler(editRegionLongHandler);
   // Real MASK-4 handler overrides the mask_object stub once the module is loaded.
   registerHandler("mask_object", {
     class: TOOLS.mask_object.class,
