@@ -6,6 +6,7 @@ import { DEFAULT_KEYFRAME_COUNT } from "./constants";
 import { getSignedUrl, uploadObject } from "@/lib/storage";
 import { SIGNED_URL_TTL_SECONDS } from "@/lib/clients/supabase";
 import { findByHash as findLoraBySubjectHash, createLora, setStatus as setLoraStatus } from "@/lib/repo/loras";
+import { log } from "@/lib/log";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/db";
 
@@ -59,9 +60,26 @@ export async function trainSubjectLora(args: TrainSubjectArgs): Promise<TrainSub
 
   // Cache short-circuit (LORA-4 path). Caller (KARD-2) is the one that decides
   // whether to call us; if they do, we still defensively dedup here.
-  const cached = await findLoraBySubjectHash(args.video_id, hash, {
-    client: sbClient,
-  });
+  //
+  // Soft-miss contract: a Supabase error on findByHash MUST NOT abort the
+  // training request. We log and fall through to a cold run. Better to
+  // re-train a subject once than to fail an entire edit because the cache
+  // layer had a transient blip.
+  let cached: Awaited<ReturnType<typeof findLoraBySubjectHash>> = null;
+  try {
+    cached = await findLoraBySubjectHash(args.video_id, hash, {
+      client: sbClient,
+    });
+  } catch (err) {
+    log.warn(
+      {
+        video_id: args.video_id,
+        subject_hash: hash,
+        err: err instanceof Error ? err.message : String(err),
+      },
+      "loras.findByHash failed — treating as soft miss",
+    );
+  }
   if (cached?.status === "ready" && cached.replicate_model_version) {
     return {
       lora_id: cached.id,
