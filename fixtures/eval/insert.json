@@ -1,0 +1,95 @@
+{
+  "edit_class": "insert",
+  "clips": [
+    {
+      "clip_id": "insert-001",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000001",
+      "edit_class": "insert",
+      "object_description": "empty space on the kitchen counter",
+      "instruction": "insert a ripe red apple on the kitchen counter",
+      "preserve_region_description": "cabinets, existing items, hands",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-002",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000002",
+      "edit_class": "insert",
+      "object_description": "clear patch of sky above the buildings",
+      "instruction": "insert a flock of seagulls flying across the sky above the skyline",
+      "preserve_region_description": "buildings, streets, pedestrians",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-003",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000003",
+      "edit_class": "insert",
+      "object_description": "grass lawn in the foreground",
+      "instruction": "insert a tabby cat sitting in the grass lawn",
+      "preserve_region_description": "house in background, trees, person on porch",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-004",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000004",
+      "edit_class": "insert",
+      "object_description": "coffee shop table beside the laptop",
+      "instruction": "insert a steaming ceramic mug beside the laptop",
+      "preserve_region_description": "laptop, hands, coffee shop ambiance",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-005",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000005",
+      "edit_class": "insert",
+      "object_description": "desert dune ridge line",
+      "instruction": "insert a camel walking along the desert dune ridge in the distance",
+      "preserve_region_description": "sand texture, sky gradient, foreground rocks",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-006",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000006",
+      "edit_class": "insert",
+      "object_description": "empty wall space behind the couch",
+      "instruction": "insert a large framed abstract painting on the wall above the couch",
+      "preserve_region_description": "couch, lamp, floor, human subject",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-007",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000007",
+      "edit_class": "insert",
+      "object_description": "open park path beside the bench",
+      "instruction": "insert a golden retriever trotting along the path next to the bench",
+      "preserve_region_description": "bench, grass, seated subject",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-008",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000008",
+      "edit_class": "insert",
+      "object_description": "roof line of the house",
+      "instruction": "insert a nesting stork on the chimney at the peak of the roof",
+      "preserve_region_description": "house facade, trees, sky color",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-009",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000009",
+      "edit_class": "insert",
+      "object_description": "beach sand in front of the sunbather",
+      "instruction": "insert a striped beach ball resting on the sand in front of the sunbather",
+      "preserve_region_description": "sunbather, umbrella, ocean, sky",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "insert-010",
+      "source_video_id": "c9a1b003-0000-4000-8000-000000000010",
+      "edit_class": "insert",
+      "object_description": "dining table beside the plate",
+      "instruction": "insert a stemmed glass of red wine beside the dinner plate",
+      "preserve_region_description": "plate of food, cutlery, hands, candles",
+      "quality_score_threshold": 0.8
+    }
+  ]
+}
