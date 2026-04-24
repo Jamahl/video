@@ -14,7 +14,7 @@ import { withRequestId } from "@/lib/log";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const DEFAULT_MODEL = process.env.OPENAI_CHAT_MODEL ?? "gpt-4o";
+const DEFAULT_MODEL = process.env.OPENAI_CHAT_MODEL ?? "gpt-5.4-2026-03-05";
 
 // Stub context used when no video is loaded yet. Swapped out for a real
 // DB/Supabase lookup by DB-4 / FE once the video repo lands.

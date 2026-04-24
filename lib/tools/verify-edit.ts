@@ -29,7 +29,7 @@ export type VerifyEditOutput = {
   notes: string;
 };
 
-export const VERIFY_EDIT_MODEL = "gpt-4o";
+export const VERIFY_EDIT_MODEL = "gpt-5.4-2026-03-05";
 export const VERIFY_EDIT_KEYFRAMES = 4;
 export const VERIFY_EDIT_FAIL_THRESHOLD = 4; // score < 4 → fail.
 

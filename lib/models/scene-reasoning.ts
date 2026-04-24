@@ -73,7 +73,7 @@ If you are genuinely unable to infer a categorical field from the frames, emit "
 
 // SG-2 pinned model. gpt-4o supports vision + structured-output JSON schemas.
 // Bump requires re-running the SG-2 fixture eval to re-confirm ≥7/10 lighting agreement.
-export const SCENE_REASONING_MODEL = "gpt-4o";
+export const SCENE_REASONING_MODEL = "gpt-5.4-2026-03-05";
 
 // ----- Zod schema (runtime validation) ----------------------------------
 

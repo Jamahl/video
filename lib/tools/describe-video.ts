@@ -167,7 +167,7 @@ async function defaultSampleFrames(
   return sampleKeyframes(url, { n });
 }
 
-export const DESCRIBE_VIDEO_MODEL = "gpt-4o";
+export const DESCRIBE_VIDEO_MODEL = "gpt-5.4-2026-03-05";
 
 async function defaultCallVision(
   prompt: string,

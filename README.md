@@ -69,7 +69,7 @@ Feature flags (`lib/kard/flags.ts`): `ENABLE_LORA`, `ENABLE_FREEINIT`, `ENABLE_M
 ### Key infra
 - **Supabase**: `projects`, `videos`, `masks`, `scene_graphs`, `loras`, `messages`, `jobs`, `eval_runs` + Realtime + Storage buckets (`videos/`, `masks/`, `thumbs/`, `audio/`, `exports/`, `fixtures/`)
 - **Replicate**: Florence-2, SAM2, RVM, Flux Kontext, Wan 2.2 / 2.7, Kling, Veo
-- **OpenAI**: GPT-4o (orchestrator + verifiers), GPT-4o-mini (intent/shot-select), Whisper (transcribe)
+- **OpenAI**: GPT-5.4 (orchestrator + verifiers + scene reasoning + describe_video), GPT-4o-mini (intent/shot-select), Whisper (transcribe). `OPENAI_CHAT_MODEL` env var overrides the orchestrator default.
 - **Trigger.dev**: long-job queue for generation + KARD (`trigger/long-job.ts`)
 
 ## Prerequisites

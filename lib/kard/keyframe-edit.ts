@@ -22,7 +22,7 @@ import { KARD_REPLICATE_MODELS, kardModelId } from "./versions";
 
 export const KEYFRAME_EDIT_PASS_THRESHOLD = 4;
 export const KEYFRAME_EDIT_MAX_ATTEMPTS = 2;
-export const ANCHOR_VERIFIER_MODEL = "gpt-4o";
+export const ANCHOR_VERIFIER_MODEL = "gpt-5.4-2026-03-05";
 
 export type EditKeyframeInput = {
   /** Anchor frame image URL (PNG/JPG, http/https or data URI). */
