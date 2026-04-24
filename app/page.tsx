@@ -14,7 +14,7 @@ import { signStorageKey } from "@/lib/storage";
 export const dynamic = "force-dynamic";
 
 // DB-6 seed project.
-const DEMO_PROJECT_ID = "00000000-0000-0000-0000-0000000f1xde";
+const DEMO_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 
 type SearchParams = Promise<{
   project_id?: string | string[];
@@ -83,7 +83,7 @@ export default async function Home({
         className="min-h-0 border-t border-border bg-card"
         data-region="chat"
       >
-        <ChatPanel />
+        <ChatPanel projectId={projectId} />
       </section>
     </div>
   );

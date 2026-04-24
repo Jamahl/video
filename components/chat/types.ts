@@ -33,4 +33,5 @@ export type ChatAction =
   | { type: "final_message"; turnId: string; content: string }
   | { type: "end_turn"; turnId: string }
   | { type: "error"; turnId: string; message: string }
-  | { type: "reset" };
+  | { type: "reset" }
+  | { type: "hydrate"; state: ChatState };

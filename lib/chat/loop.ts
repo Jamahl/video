@@ -128,6 +128,15 @@ export async function runChatLoop(args: RunLoopArgs): Promise<void> {
         } catch {
           parsedArgs = { __raw: call.arguments };
         }
+        if (
+          dispatchCtx.video_id &&
+          (typeof parsedArgs.video_id !== "string" ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+              parsedArgs.video_id,
+            ))
+        ) {
+          parsedArgs.video_id = dispatchCtx.video_id;
+        }
         send({
           type: "tool_call",
           id: call.id,

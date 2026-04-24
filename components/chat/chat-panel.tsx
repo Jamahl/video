@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Radio, Send, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { ChatMessage } from "@/lib/chat/request";
 
+import { useCurrentVideoId } from "@/components/current-video-store";
 import { subscribeChatSend } from "./bus";
 import { JobProgress } from "./job-progress";
 import { chatReducer, initialState } from "./reducer";
@@ -18,25 +20,58 @@ import { parseSSE } from "./sse-parse";
 import type { ChatState, ChatTurn } from "./types";
 import { useJobRealtime } from "./use-job-realtime";
 
-const STUB_PROJECT_ID = "demo-project";
+const STUB_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 
 // FE-9 dev smoke: only rendered when running on localhost so we don't ship
 // the broadcast trigger to anything that looks like a real environment.
-const isLocalhost =
-  typeof window !== "undefined" &&
-  /^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/.test(window.location.hostname);
+const CHAT_STORAGE_KEY = "videocursor.chat.v1";
 
-export function ChatPanel() {
+export function ChatPanel({ projectId = STUB_PROJECT_ID }: { projectId?: string } = {}) {
   const [state, dispatch] = useReducer(chatReducer, initialState);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [isLocalhost, setIsLocalhost] = useState(false);
+  const hydratedRef = useRef(false);
+  useEffect(() => {
+    setIsLocalhost(/^(localhost|127\.0\.0\.1|0\.0\.0\.0)$/.test(window.location.hostname));
+    try {
+      const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as typeof state;
+        if (parsed?.turns?.length) {
+          dispatch({ type: "hydrate", state: parsed });
+        }
+      }
+    } catch {
+      // stale storage — ignore
+    }
+    hydratedRef.current = true;
+  }, []);
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    try {
+      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(state));
+    } catch {
+      // quota or disabled — ignore
+    }
+  }, [state]);
   const abortRef = useRef<AbortController | null>(null);
   const scrollerRef = useScrollPin(state.turns);
 
+  const router = useRouter();
+  void router;
+  const currentVideoId = useCurrentVideoId();
   const activeJobIds = collectActiveJobIds(state);
   useJobRealtime({
     activeJobIds,
-    onEvent: (msg) => dispatch({ type: "realtime_job_event", event: msg }),
+    onEvent: (msg) => {
+      dispatch({ type: "realtime_job_event", event: msg });
+      if (msg.event === "completed") {
+        // Hard reload — router.refresh() sometimes leaves the grid layout
+        // in a half-hydrated state while the version tree expands.
+        setTimeout(() => window.location.reload(), 500);
+      }
+    },
   });
 
   const sendRef = useRef<((text: string) => Promise<void>) | null>(null);
@@ -69,7 +104,8 @@ export function ChatPanel() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            project_id: STUB_PROJECT_ID,
+            project_id: projectId,
+            video_id: currentVideoId ?? undefined,
             messages: wireMessages,
           }),
           signal: ctl.signal,

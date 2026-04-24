@@ -92,7 +92,17 @@ export async function POST(req: NextRequest): Promise<Response> {
     );
   }
 
-  const { project_id, video_id, messages, attachments } = parsed.data;
+  const { project_id, video_id: rawVideoId, messages, attachments } = parsed.data;
+  let video_id = rawVideoId;
+  if (!video_id) {
+    try {
+      const { listByProject } = await import("@/lib/repo/videos");
+      const vids = await listByProject(project_id);
+      video_id = vids[0]?.id;
+    } catch {
+      // fall through — system prompt will show "(no video)"
+    }
+  }
   log.info({ project_id, video_id, messages: messages.length }, "chat request");
 
   const sse = createSSEStream();

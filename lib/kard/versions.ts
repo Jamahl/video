@@ -8,17 +8,14 @@ export const KARD_REPLICATE_MODELS = {
   // ablation / LoRA composition work (dev accepts LoRA weights).
   fluxKontextPro: {
     slug: "black-forest-labs/flux-kontext-pro",
-    // Provisional pin — refresh at first live integration against
-    // Replicate and lock before Week-3 gate.
-    version: "0f1178f5a27e9aa2d2d39c8a43c110f7fa7cbf64062ff04a04cd40899e546065",
+    version: "897a70f5a7dbd8a0611413b3b98cf417b45f266bd595c571a22947619d9ae462",
   },
-  // Wan VACE — regional propagation (KARD-5). Takes source video +
-  // per-frame mask + edited anchor + instruction; propagates the anchor
-  // edit across frames inside the mask. Owned by ali-vilab.
-  // Provisional pin — refresh at first live integration.
+  // MVP pragmatic swap: Replicate has no regional-propagation VACE deployment,
+  // so we use wan-video/wan-2.7-videoedit (prompt-only v2v). Mask / anchor
+  // / CFG plumbing is ignored by this model — edit is global.
   wanVace: {
-    slug: "ali-vilab/vace",
-    version: "3fa6a6da6e2c6c36cd93b8f3e2d70fb6bc8fe3d76f842e4d9f84b5e5b7de42ad",
+    slug: "wan-video/wan-2.7-videoedit",
+    version: "e1825a94300a0a887079a54c2e27b26a6e03184a031f03d989829ed5ec9145b3",
   },
 } as const;
 

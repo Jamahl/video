@@ -29,6 +29,9 @@ import type { ToolClass } from "@/lib/tools/types";
 import { generateVideoLongHandler } from "@/lib/tools/handlers/generate-video";
 import { registerDetHandlers } from "@/lib/det/handlers/register";
 import { editRegionLongHandler } from "@/lib/kard/edit-region";
+import { describeVideo } from "@/lib/tools/describe-video";
+import { sceneDetect } from "@/lib/tools/scene-detect";
+import { transcribe } from "@/lib/tools/transcribe";
 
 // ----- Sensible first stage per tool so jobs.stage_logs_json records the
 //       pipeline shape even while real handlers are still being built.
@@ -148,6 +151,28 @@ export function registerDefaultHandlers(force = false): void {
   registerHandler("mask_object", {
     class: TOOLS.mask_object.class,
     run: maskObjectHandler,
+  });
+  // INTEL track real implementations — replace the intelligence-class stubs.
+  registerHandler("describe_video", {
+    class: TOOLS.describe_video.class,
+    run: async (args, ctx) => {
+      await ctx.emitStage("running");
+      return describeVideo(args);
+    },
+  });
+  registerHandler("scene_detect", {
+    class: TOOLS.scene_detect.class,
+    run: async (args, ctx) => {
+      await ctx.emitStage("running");
+      return sceneDetect(args);
+    },
+  });
+  registerHandler("transcribe", {
+    class: TOOLS.transcribe.class,
+    run: async (args, ctx) => {
+      await ctx.emitStage("transcribing");
+      return transcribe(args);
+    },
   });
 }
 

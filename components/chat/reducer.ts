@@ -14,6 +14,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case "reset":
       return initialState;
 
+    case "hydrate":
+      return action.state;
+
     case "submit_user":
       return {
         turns: [

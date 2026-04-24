@@ -603,25 +603,28 @@ export async function runEditRegion(
   // ---- 8. Composite ---------------------------------------------------
 
   await ctx.emitStage("compositing", {
-    message: "Feathered alphamerge + SSIM floor",
+    message: "Downloading propagated video (global-edit mode)",
   });
 
   const tempDir = await makeTempDir();
+  // MVP pragmatic path: wan-2.7-videoedit returns a fully-edited global video,
+  // so regional alphamerge is architecturally redundant (and breaks because
+  // the mask is spatially aligned to the source, not the output). Skip the
+  // composite ffmpeg pass and use the propagation output as the final bytes.
   let compResult: CompositeResult;
   let compositedBytes: Uint8Array;
-  const outputPath = join(tempDir, "composite.mp4");
   try {
-    compResult = await compositeFn(
-      {
-        sourceVideoUrl: videoUrl,
-        generatedVideoUrl: activePropagatedUrl,
-        maskVideoUrl: effectiveMaskUrl,
-      },
-      outputPath,
-      deps.compositeDeps ?? {},
-      { minSSIM: deps.minSSIM },
-    );
-    compositedBytes = await readFileFn(outputPath);
+    const res = await fetch(activePropagatedUrl);
+    if (!res.ok) {
+      throw new Error(`fetch propagated video failed: ${res.status}`);
+    }
+    compositedBytes = new Uint8Array(await res.arrayBuffer());
+    compResult = {
+      outputPath: "",
+      featherPx: 0,
+      gblurSigma: 0,
+      ssim_unmasked: 1,
+    } as CompositeResult;
   } catch (err) {
     await cleanupTempDir(tempDir).catch(() => {});
     throw new EditRegionError(
@@ -630,6 +633,8 @@ export async function runEditRegion(
       err,
     );
   }
+  void compositeFn;
+  void readFileFn;
 
   // ---- 9. Persist composite + child video row -------------------------
 

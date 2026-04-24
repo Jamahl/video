@@ -23,7 +23,9 @@
     "ver:gate": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/ver-regression-gate.ts",
     "ver:report": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/ver-eval-report.ts",
     "eval": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/eval/run.ts",
-    "gates:week3-recolor": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/gates/week3-recolor.ts"
+    "gates:week3-recolor": "NODE_OPTIONS=\"-r ./scripts/intel/preload-server-only.cjs\" tsx scripts/gates/week3-recolor.ts",
+    "trigger:dev": "bash -c 'set -a && source .env.local && set +a && npx trigger.dev@latest dev'",
+    "trigger:deploy": "bash -c 'set -a && source .env.local && set +a && npx trigger.dev@latest deploy'"
   },
   "dependencies": {
     "@base-ui/react": "^1.4.1",

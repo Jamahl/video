@@ -153,26 +153,17 @@ export function buildVacePayload(
   options: VaceOptions,
   seed: number,
 ): Record<string, unknown> {
+  // wan-video/wan-2.7-videoedit accepts only { video, prompt, seed, reference_image? }.
+  // Mask / anchor / CFG are ignored — keep them in the input type for future
+  // regional-VACE swap, but don't send them.
+  void options;
   const payload: Record<string, unknown> = {
     video: input.sourceVideoUrl,
-    mask_video: input.maskVideoUrl,
-    first_frame: input.editedAnchorImageUrl,
     prompt: input.instruction,
     seed,
-    num_inference_steps: options.num_inference_steps,
-    guidance_scale: options.guidance_scale_inside_mask, // fallback for single-scale forks
-    guidance_scale_inside_mask: options.guidance_scale_inside_mask,
-    guidance_scale_outside_mask: options.guidance_scale_outside_mask,
   };
-  if (options.enable_freeinit) {
-    payload.enable_freeinit = true;
-    payload.freeinit_iterations = options.freeinit_iterations;
-  }
-  if (options.use_rf_edit) {
-    payload.use_rf_edit = true;
-  }
-  if (input.depthVideoUrl) {
-    payload.depth_video = input.depthVideoUrl;
+  if (input.editedAnchorImageUrl) {
+    payload.reference_image = input.editedAnchorImageUrl;
   }
   return payload;
 }

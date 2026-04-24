@@ -54,6 +54,7 @@ type GateFlags = {
   manifestDir: string;
   outMdPath: string;
   outCsvPath?: string;
+  videoIdOverride?: string;
 };
 
 async function main(): Promise<void> {
@@ -86,7 +87,7 @@ async function main(): Promise<void> {
 
   const dispatch: EvalDispatchFn = flags.dry
     ? makeDryDispatch()
-    : await makeLiveDispatch();
+    : await makeLiveDispatch(flags.videoIdOverride);
 
   const started = new Date();
   const results = await runEvalSet(manifest, ref, {
@@ -301,13 +302,14 @@ function makeDryDispatch(): EvalDispatchFn {
   };
 }
 
-async function makeLiveDispatch(): Promise<EvalDispatchFn> {
+async function makeLiveDispatch(videoIdOverride?: string): Promise<EvalDispatchFn> {
   const kard = await import("@/lib/kard/edit-region");
   return async ({ clip }) => {
     const started = Date.now();
+    const videoId = videoIdOverride ?? clip.source_video_id;
     const ctx = {
       project_id: "week3-gate",
-      video_id: clip.source_video_id,
+      video_id: videoId,
       request_id: `week3-${clip.clip_id}`,
       job_id: `week3-${clip.clip_id}-${started}`,
       emitStage: async () => {},
@@ -315,7 +317,7 @@ async function makeLiveDispatch(): Promise<EvalDispatchFn> {
     try {
       const result = await kard.runEditRegion(
         {
-          video_id: clip.source_video_id,
+          video_id: videoId,
           object_description: clip.object_description,
           instruction: clip.instruction,
           mode: "recolor",
@@ -367,6 +369,7 @@ function parseArgs(argv: string[]): GateFlags {
     outMdPath:
       flag("--out") ?? resolve(process.cwd(), "docs/gates/week3-recolor.md"),
     outCsvPath: flag("--out-csv"),
+    videoIdOverride: flag("--video-id"),
   };
 }
 
