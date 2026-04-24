@@ -59,7 +59,7 @@ async function main(): Promise<void> {
 
   const dispatch: EvalDispatchFn = args.live
     ? await makeLiveDispatch(args.tool)
-    : makeDryDispatch(args.tool);
+    : makeDryDispatch();
 
   console.log(
     `eval: tool=${args.tool} class=${args.editClass} clips=${
@@ -198,7 +198,7 @@ function defaultOutPath(tool: string, editClass: EditClass): string {
 
 // ---- dispatchers -----------------------------------------------------------
 
-function makeDryDispatch(toolName: string): EvalDispatchFn {
+function makeDryDispatch(): EvalDispatchFn {
   return async ({ clip }) => {
     // Deterministic-ish outcomes: most pass on first attempt, a couple retry,
     // one fails — enough to exercise every CSV / eval_runs code path.
