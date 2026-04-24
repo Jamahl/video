@@ -12,6 +12,8 @@ import { concatHandler } from "./concat";
 import { splitHandler } from "./split";
 import { addCaptionsHandler } from "./add-captions";
 import { addTextOverlayHandler } from "./add-text-overlay";
+import { addMusicHandler } from "./add-music";
+import { addSfxHandler } from "./add-sfx";
 
 let registered = false;
 
@@ -25,4 +27,6 @@ export function registerDetHandlers(force = false): void {
   registerHandler("split", { class: "deterministic", run: splitHandler });
   registerHandler("add_captions", { class: "deterministic", run: addCaptionsHandler });
   registerHandler("add_text_overlay", { class: "deterministic", run: addTextOverlayHandler });
+  registerHandler("add_music", { class: "deterministic", run: addMusicHandler });
+  registerHandler("add_sfx", { class: "deterministic", run: addSfxHandler });
 }
