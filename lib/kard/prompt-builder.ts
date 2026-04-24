@@ -28,6 +28,7 @@ import "server-only";
 
 import type { z } from "zod";
 import type { editRegionInput } from "@/lib/tools/schemas";
+import type { ExtractSceneGraphOutput } from "@/lib/sg/extract-scene-graph";
 
 export type EditMode = z.infer<typeof editRegionInput>["mode"];
 
@@ -44,10 +45,14 @@ export type BuildPromptsInput = {
   mode: EditMode;
   instruction: string;
   object_description: string;
+  /** Scene graph — only used by insert / bg_replace branches. */
+  sceneGraph?: ExtractSceneGraphOutput | null;
+  /** Optional reference image the user provided for visual guidance. */
+  referenceImageUrl?: string;
 };
 
 export function buildPipelinePrompts(input: BuildPromptsInput): PipelinePrompts {
-  const { mode, instruction, object_description } = input;
+  const { mode, instruction, object_description, sceneGraph, referenceImageUrl } = input;
   const user = instruction.trim();
 
   switch (mode) {
@@ -60,10 +65,31 @@ export function buildPipelinePrompts(input: BuildPromptsInput): PipelinePrompts 
       };
     }
 
+    case "insert": {
+      const rewritten = buildInsertPrompt(
+        user,
+        object_description,
+        sceneGraph ?? null,
+        referenceImageUrl,
+      );
+      return {
+        fluxPrompt: rewritten,
+        vacePrompt: rewritten,
+        verifyPrompt: user,
+      };
+    }
+
+    case "replace_background": {
+      const rewritten = buildReplaceBackgroundPrompt(user, sceneGraph ?? null);
+      return {
+        fluxPrompt: rewritten,
+        vacePrompt: rewritten,
+        verifyPrompt: user,
+      };
+    }
+
     case "recolor":
     case "swap":
-    case "insert":
-    case "replace_background":
     default:
       return {
         fluxPrompt: user,
@@ -96,6 +122,83 @@ export function buildRemovePrompt(
 
   const userExtra = extractExtraDetail(userInstruction, cleanedObject);
   return userExtra ? `${base} ${userExtra}` : base;
+}
+
+/**
+ * KARD-10 — Flux/VACE prompt for insert-class edits. Folds in scene
+ * graph lighting + placement signals so Kontext reasons about the
+ * correct depth order and shadow direction rather than floating the
+ * inserted object like a sticker.
+ *
+ * Structure (short — Kontext follows tight prompts best):
+ *   1. "Insert {user instruction}."
+ *   2. Placement: "Place it at the masked region" + depth_order hint.
+ *   3. Lighting: key direction + hardness + colour temperature.
+ *   4. Preservation guarantee for outside-mask pixels.
+ *   5. Optional: reference-image cue ("match the attached reference").
+ */
+export function buildInsertPrompt(
+  userInstruction: string,
+  object_description: string,
+  sceneGraph: ExtractSceneGraphOutput | null,
+  referenceImageUrl?: string,
+): string {
+  const core = `Insert ${userInstruction}. Place it at the masked region.`;
+
+  const placement = sceneGraph
+    ? ` Respect depth order: ${sceneGraph.recommended_placement.depth_order}. ` +
+      `Scale relative to frame ≈ ${sceneGraph.recommended_placement.scale_relative_to_frame.toFixed(2)}.`
+    : "";
+
+  const lighting = sceneGraph
+    ? ` Match scene lighting: ${sceneGraph.lighting.key_direction} key, ` +
+      `${sceneGraph.lighting.hardness} shadows, color temperature ~${sceneGraph.lighting.color_temp_k}K.`
+    : "";
+
+  const preserve =
+    " Keep everything outside the mask exactly as in the source — including camera motion, parallax, and surrounding pixels.";
+
+  const referenceCue = referenceImageUrl
+    ? " Match the visual style of the attached reference image."
+    : "";
+
+  // Nod to object_description when it adds information (e.g. "in the
+  // empty space behind the tree"). The insert mask itself already
+  // localises the edit, so this is belt-and-braces grounding.
+  const contextCue =
+    object_description.trim() && object_description.trim() !== userInstruction
+      ? ` Context: the masked region is ${object_description.trim()}.`
+      : "";
+
+  return `${core}${placement}${lighting}${preserve}${referenceCue}${contextCue}`;
+}
+
+/**
+ * KARD-11 — Flux/VACE prompt for replace_background edits. The mask
+ * handed to Flux/VACE has already been INVERTED upstream (see
+ * lib/kard/mask-ops.ts#invertMaskVideo), so inside-mask = background
+ * pixels to regenerate, outside-mask = subject to preserve pixel-exact.
+ * The prompt restates this to lock VACE's behaviour; a single scale
+ * guidance isn't enough to stop it from leaking onto the subject.
+ */
+export function buildReplaceBackgroundPrompt(
+  userInstruction: string,
+  sceneGraph: ExtractSceneGraphOutput | null,
+): string {
+  const core = `${userInstruction}. Replace only the masked region — everything outside the mask is the subject and must stay pixel-identical to the source.`;
+
+  const perspective = sceneGraph
+    ? ` Match scene perspective: camera angle ${sceneGraph.camera.angle}, ` +
+      `motion ${sceneGraph.camera.motion}. Horizon at ~${sceneGraph.ground_plane.y_horizon_px}px.`
+    : "";
+
+  const lighting = sceneGraph
+    ? ` Light the new background with ${sceneGraph.lighting.key_direction} key light, ` +
+      `${sceneGraph.lighting.hardness} shadows, ~${sceneGraph.lighting.color_temp_k}K. ` +
+      `Cast shadows consistent with the subject's shadow direction.`
+    : "";
+
+  return `${core}${perspective}${lighting}`;
 }
 
 /**

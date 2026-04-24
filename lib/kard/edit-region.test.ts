@@ -286,6 +286,12 @@ function makeDeps(overrides: Partial<EditRegionDeps> = {}): EditRegionDeps {
         "default test stub declines resample",
       );
     }),
+    // KARD-11 — default stub for the mask-inversion op. Only replace_background
+    // calls it; other modes never invoke this.
+    invertMaskVideo: vi.fn(async (input) => ({
+      maskVideoUrl: `${input.maskVideoUrl}#inverted`,
+      storageKey: `${BUCKETS.masks}/${input.video_id}/inverted/${input.job_id}.mp4`,
+    })),
   };
   return { ...base, ...overrides };
 }
@@ -971,6 +977,199 @@ describe("runEditRegion — KARD-9 remove mode", () => {
     const out = await runEditRegion(REMOVE_ARGS, ctx, deps);
     expect(out.mode).toBe("remove");
     expect(out.edit_class).toBe("removal");
+  });
+});
+
+describe("runEditRegion — KARD-10 insert mode", () => {
+  const INSERT_ARGS = {
+    video_id: VIDEO_ID,
+    object_description: "the empty space behind the tree",
+    instruction: "a t-rex behind the tree",
+    mode: "insert" as const,
+  };
+
+  it("feeds Flux + VACE the scene-graph-aware insert prompt", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(INSERT_ARGS, ctx, deps);
+
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    const vaceCall = (deps.propagateVace as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+
+    expect(fluxCall.instruction).toMatch(/Insert a t-rex behind the tree/);
+    expect(fluxCall.instruction).toMatch(/Place it at the masked region/);
+    // Scene graph signals
+    expect(fluxCall.instruction).toMatch(/depth order/i);
+    expect(fluxCall.instruction).toMatch(/lighting/i);
+    expect(fluxCall.instruction).toMatch(/upper-right/); // from stubSceneGraph
+    expect(fluxCall.instruction).toMatch(/5000K/);
+    // Flux + VACE share the same rewritten prompt
+    expect(vaceCall.instruction).toBe(fluxCall.instruction);
+  });
+
+  it("passes depth_map_url into Flux and VACE", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(INSERT_ARGS, ctx, deps);
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    const vaceCall = (deps.propagateVace as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(fluxCall.depthImageUrl).toBe("https://cdn/depth.mp4");
+    expect(vaceCall.depthVideoUrl).toBe("https://cdn/depth.mp4");
+  });
+
+  it("does NOT invert the mask for insert mode", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    const out = await runEditRegion(INSERT_ARGS, ctx, deps);
+    expect(deps.invertMaskVideo).not.toHaveBeenCalled();
+    expect(out.mask_inverted).toBe(false);
+    // Flux received the ORIGINAL mask URL, not inverted
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(fluxCall.maskImageUrl).toBe("https://cdn/mask.mp4");
+  });
+
+  it("threads reference_image_url into the insert prompt when provided", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(
+      {
+        ...INSERT_ARGS,
+        reference_image_url: "https://example.com/ref.jpg",
+      },
+      ctx,
+      deps,
+    );
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(fluxCall.instruction).toMatch(/reference image/i);
+  });
+
+  it("emits scene_graph stage before keyframe_edit", async () => {
+    const { ctx, stages } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(INSERT_ARGS, ctx, deps);
+    const names = stages.map((s) => s.stage);
+    expect(names.indexOf("scene_graph")).toBeLessThan(
+      names.indexOf("keyframe_edit"),
+    );
+  });
+
+  it("returns mode=insert + edit_class from intent", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      structureIntent: vi.fn(async () => stubIntent("insertion")),
+    });
+    const out = await runEditRegion(INSERT_ARGS, ctx, deps);
+    expect(out.mode).toBe("insert");
+    expect(out.edit_class).toBe("insertion");
+  });
+});
+
+describe("runEditRegion — KARD-11 replace_background mode", () => {
+  const BG_ARGS = {
+    video_id: VIDEO_ID,
+    object_description: "everything except the subject",
+    instruction: "replace the background with a beach at sunset",
+    mode: "replace_background" as const,
+  };
+
+  it("inverts the mask once per job and threads the inverted URL downstream", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(BG_ARGS, ctx, deps);
+
+    expect(deps.invertMaskVideo).toHaveBeenCalledTimes(1);
+    const invertArgs = (deps.invertMaskVideo as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(invertArgs.maskVideoUrl).toBe("https://cdn/mask.mp4");
+    expect(invertArgs.video_id).toBe(VIDEO_ID);
+    expect(invertArgs.job_id).toBe(JOB_ID);
+
+    // Flux, VACE, verifier, composite all see the INVERTED mask URL.
+    const inverted = "https://cdn/mask.mp4#inverted";
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    const vaceCall = (deps.propagateVace as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    const verifyCall = (
+      deps.verifyPropagation as ReturnType<typeof vi.fn>
+    ).mock.calls[0][0];
+    const compCall = (deps.composite as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(fluxCall.maskImageUrl).toBe(inverted);
+    expect(vaceCall.maskVideoUrl).toBe(inverted);
+    expect(verifyCall.maskPreviewUrl).toBe(inverted);
+    expect(compCall.maskVideoUrl).toBe(inverted);
+  });
+
+  it("surfaces mask_inverted=true in the output + keyframe_edit payload", async () => {
+    const { ctx, stages } = makeCtx();
+    const deps = makeDeps();
+    const out = await runEditRegion(BG_ARGS, ctx, deps);
+
+    expect(out.mask_inverted).toBe(true);
+    const kf = stages.find((s) => s.stage === "keyframe_edit");
+    expect(kf?.opts.payload).toMatchObject({ mask_inverted: true });
+  });
+
+  it("feeds Flux + VACE the subject-preservation prompt with scene graph signals", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(BG_ARGS, ctx, deps);
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+
+    expect(fluxCall.instruction).toMatch(
+      /replace the background with a beach at sunset/i,
+    );
+    expect(fluxCall.instruction).toMatch(/outside the mask is the subject/);
+    expect(fluxCall.instruction).toMatch(/pixel-identical/);
+    // Scene-graph signals
+    expect(fluxCall.instruction).toMatch(/camera angle/i);
+    expect(fluxCall.instruction).toMatch(/horizon/i);
+    expect(fluxCall.instruction).toMatch(/upper-right key/);
+  });
+
+  it("wraps invertMaskVideo failures as mask_failed", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      invertMaskVideo: vi.fn(async () => {
+        throw new Error("ffmpeg died");
+      }),
+    });
+    await expect(runEditRegion(BG_ARGS, ctx, deps)).rejects.toMatchObject({
+      code: "mask_failed",
+    });
+    // Downstream stages should not have run.
+    expect(deps.editKeyframe).not.toHaveBeenCalled();
+  });
+
+  it("emits scene_graph stage for replace_background and invertMaskVideo runs after it", async () => {
+    const invertCalls: number[] = [];
+    const order: string[] = [];
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      extractSceneGraph: vi.fn(async () => {
+        order.push("scene_graph_done");
+        return stubSceneGraph();
+      }),
+      invertMaskVideo: vi.fn(async (input) => {
+        order.push("invert_done");
+        invertCalls.push(1);
+        return {
+          maskVideoUrl: `${input.maskVideoUrl}#inverted`,
+          storageKey: `${BUCKETS.masks}/${input.video_id}/inverted/${input.job_id}.mp4`,
+        };
+      }),
+    });
+    await runEditRegion(BG_ARGS, ctx, deps);
+    expect(invertCalls).toHaveLength(1);
+    expect(order).toEqual(["scene_graph_done", "invert_done"]);
   });
 });
 

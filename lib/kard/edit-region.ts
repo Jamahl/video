@@ -90,6 +90,10 @@ import {
 } from "./flags";
 import { buildPipelinePrompts } from "./prompt-builder";
 import {
+  invertMaskVideo as realInvertMaskVideo,
+  type InvertMaskVideoDeps,
+} from "./mask-ops";
+import {
   targetedResample as realTargetedResample,
   type TargetedResampleDeps,
 } from "./targeted-resample";
@@ -119,6 +123,8 @@ export type EditRegionOutput = {
   retried: boolean;
   /** Which retry strategy ran — null when retry wasn't needed. */
   retry_strategy: "targeted_resample" | "reseed" | null;
+  /** True for replace_background — mask polarity was flipped (KARD-11). */
+  mask_inverted: boolean;
   composite_ssim: number;
   feather_px: number;
   elapsed_ms: number;
@@ -189,6 +195,14 @@ export type EditRegionDeps = {
   targetedResample?: typeof realTargetedResample;
   targetedResampleDeps?: TargetedResampleDeps;
   computeFrameDiff?: typeof realComputeFrameDiff;
+  /**
+   * KARD-11 — mask polarity flip for replace_background. mask_object
+   * grounds on the SUBJECT; Flux / VACE / composite expect inside-mask
+   * = "change these pixels". invertMaskVideo runs an ffmpeg negate
+   * pass once per job and hands back a signed URL to the inverted matte.
+   */
+  invertMaskVideo?: typeof realInvertMaskVideo;
+  invertMaskVideoDeps?: InvertMaskVideoDeps;
 };
 
 export const editRegionLongHandler: LongToolHandler = {
@@ -227,6 +241,7 @@ export async function runEditRegion(
   const cleanupTempDir = deps.cleanupTempDir ?? defaultCleanupTempDir;
   const targetedResampleFn = deps.targetedResample ?? realTargetedResample;
   const computeFrameDiffFn = deps.computeFrameDiff ?? realComputeFrameDiff;
+  const invertMaskVideoFn = deps.invertMaskVideo ?? realInvertMaskVideo;
 
   // ---- 0. Intent parse + shot selection (inline, no stage emit) ---------
 
@@ -248,15 +263,6 @@ export async function runEditRegion(
 
   const video = await videosRepo.getById(parsed.video_id);
   const videoUrl = await videosRepo.getPlaybackUrl(video);
-
-  // Mode-aware prompts: remove rewrites Flux / VACE as an inpaint
-  // directive while keeping the user's original text for the verifier.
-  // Other modes pass through verbatim until KARD-10/11.
-  const prompts = buildPipelinePrompts({
-    mode: parsed.mode,
-    instruction: parsed.instruction,
-    object_description: parsed.object_description,
-  });
 
   // ---- 1. Masking -----------------------------------------------------
 
@@ -313,6 +319,48 @@ export async function runEditRegion(
     }
   }
 
+  // Mode-aware prompt build, now that the scene graph is available.
+  // remove → inpaint directive. insert → placement + lighting from
+  // scene graph. replace_background → subject-preservation + perspective
+  // + lighting from scene graph. recolor / swap → user text verbatim.
+  const prompts = buildPipelinePrompts({
+    mode: parsed.mode,
+    instruction: parsed.instruction,
+    object_description: parsed.object_description,
+    sceneGraph,
+    referenceImageUrl: parsed.reference_image_url,
+  });
+
+  // KARD-11 — replace_background flips the mask polarity. mask_object
+  // grounds on the subject; Flux / VACE / composite expect
+  // inside-mask = "change these pixels". invertMaskVideo runs one
+  // ffmpeg pass and swaps in the inverted matte for every downstream
+  // stage. Done inline inside the masking stage — no new §E.2 stage.
+  let effectiveMaskUrl = mask.mask_url;
+  let effectiveMaskStorageKey = mask.storage_key;
+  let maskInverted = false;
+  if (parsed.mode === "replace_background") {
+    try {
+      const inverted = await invertMaskVideoFn(
+        {
+          maskVideoUrl: mask.mask_url,
+          video_id: parsed.video_id,
+          job_id: ctx.job_id,
+        },
+        deps.invertMaskVideoDeps ?? {},
+      );
+      effectiveMaskUrl = inverted.maskVideoUrl;
+      effectiveMaskStorageKey = inverted.storageKey;
+      maskInverted = true;
+    } catch (err) {
+      throw new EditRegionError(
+        "mask_failed",
+        `mask_invert_failed: ${err instanceof Error ? err.message : String(err)}`,
+        err,
+      );
+    }
+  }
+
   // ---- 3. Anchor frame + sample + upload -----------------------------
 
   const shot =
@@ -360,6 +408,10 @@ export async function runEditRegion(
       scene_graph: sceneGraph
         ? { depth_map_url: sceneGraph.depth_map_url }
         : null,
+      // KARD-11 — surface the polarity flip so the event log is
+      // self-describing ("the effective mask is the INVERTED matte").
+      mask_inverted: maskInverted,
+      effective_mask_storage_key: effectiveMaskStorageKey,
     },
   });
 
@@ -367,7 +419,7 @@ export async function runEditRegion(
   try {
     editResult = await editKeyframeFn({
       anchorImageUrl: anchorUrl,
-      maskImageUrl: mask.mask_url,
+      maskImageUrl: effectiveMaskUrl,
       instruction: prompts.fluxPrompt,
       depthImageUrl: sceneGraph?.depth_map_url,
     });
@@ -395,7 +447,7 @@ export async function runEditRegion(
   try {
     propagation = await propagateVaceFn({
       sourceVideoUrl: videoUrl,
-      maskVideoUrl: mask.mask_url,
+      maskVideoUrl: effectiveMaskUrl,
       editedAnchorImageUrl: editResult.editedImageUrl,
       instruction: prompts.vacePrompt,
       depthVideoUrl: sceneGraph?.depth_map_url,
@@ -422,7 +474,7 @@ export async function runEditRegion(
       sourceVideoUrl: videoUrl,
       propagatedVideoUrl: propagation.videoUrl,
       instruction: prompts.verifyPrompt,
-      maskPreviewUrl: mask.mask_url,
+      maskPreviewUrl: effectiveMaskUrl,
     });
   } catch (err) {
     throw new EditRegionError(
@@ -465,7 +517,7 @@ export async function runEditRegion(
         const resampled = await targetedResampleFn(
           {
             sourceVideoUrl: videoUrl,
-            maskVideoUrl: mask.mask_url,
+            maskVideoUrl: effectiveMaskUrl,
             propagatedVideoUrl: propagation.videoUrl,
             editedAnchorImageUrl: editResult.editedImageUrl,
             instruction: prompts.vacePrompt,
@@ -497,7 +549,7 @@ export async function runEditRegion(
       try {
         secondPropagation = await propagateVaceFn({
           sourceVideoUrl: videoUrl,
-          maskVideoUrl: mask.mask_url,
+          maskVideoUrl: effectiveMaskUrl,
           editedAnchorImageUrl: editResult.editedImageUrl,
           instruction: prompts.vacePrompt,
           depthVideoUrl: sceneGraph?.depth_map_url,
@@ -522,7 +574,7 @@ export async function runEditRegion(
         sourceVideoUrl: videoUrl,
         propagatedVideoUrl: retryPropagatedUrl,
         instruction: prompts.verifyPrompt,
-        maskPreviewUrl: mask.mask_url,
+        maskPreviewUrl: effectiveMaskUrl,
       });
     } catch (err) {
       throw new EditRegionError(
@@ -563,7 +615,7 @@ export async function runEditRegion(
       {
         sourceVideoUrl: videoUrl,
         generatedVideoUrl: activePropagatedUrl,
-        maskVideoUrl: mask.mask_url,
+        maskVideoUrl: effectiveMaskUrl,
       },
       outputPath,
       deps.compositeDeps ?? {},
@@ -645,6 +697,7 @@ export async function runEditRegion(
     attempts,
     retried,
     retry_strategy,
+    mask_inverted: maskInverted,
     composite_ssim: compResult.ssim_unmasked,
     feather_px: compResult.featherPx,
     elapsed_ms: Date.now() - started,

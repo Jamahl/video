@@ -28,24 +28,30 @@ describe("buildPipelinePrompts", () => {
     expect(out.vacePrompt).toBe("swap the dog for a wolf");
   });
 
-  it("insert is a pass-through until KARD-10 lands", () => {
+  it("insert rewrites Flux + VACE prompts with placement + preservation", () => {
     const out = buildPipelinePrompts({
       mode: "insert",
-      instruction: "insert a t-rex behind the tree",
+      instruction: "a t-rex behind the tree",
       object_description: "the empty space behind the tree",
     });
-    expect(out.fluxPrompt).toBe("insert a t-rex behind the tree");
-    expect(out.vacePrompt).toBe("insert a t-rex behind the tree");
+    expect(out.fluxPrompt).toMatch(/Insert a t-rex behind the tree/);
+    expect(out.fluxPrompt).toMatch(/Place it at the masked region/);
+    expect(out.fluxPrompt).toMatch(/outside the mask exactly as in the source/);
+    expect(out.vacePrompt).toBe(out.fluxPrompt);
+    expect(out.verifyPrompt).toBe("a t-rex behind the tree");
   });
 
-  it("replace_background is a pass-through until KARD-11 lands", () => {
+  it("replace_background rewrites Flux + VACE prompts with subject-preservation", () => {
     const out = buildPipelinePrompts({
       mode: "replace_background",
       instruction: "replace the background with a beach",
       object_description: "everything except the subject",
     });
-    expect(out.fluxPrompt).toBe("replace the background with a beach");
-    expect(out.vacePrompt).toBe("replace the background with a beach");
+    expect(out.fluxPrompt).toMatch(/replace the background with a beach/);
+    expect(out.fluxPrompt).toMatch(/outside the mask is the subject/);
+    expect(out.fluxPrompt).toMatch(/pixel-identical/);
+    expect(out.vacePrompt).toBe(out.fluxPrompt);
+    expect(out.verifyPrompt).toBe("replace the background with a beach");
   });
 
   it("remove rewrites Flux + VACE prompts with an inpaint directive", () => {
