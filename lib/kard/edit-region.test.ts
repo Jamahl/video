@@ -19,7 +19,12 @@ import {
 import type { AnchorFrameResult } from "./anchor-frame";
 import type { EditKeyframeResult } from "./keyframe-edit";
 import type { EditIntent } from "./intent-structurer";
-import type { PropagateVaceResult } from "./vace-propagate";
+import {
+  KARD_VACE_DEFAULTS,
+  type PropagateVaceResult,
+} from "./vace-propagate";
+import { KARD_FLAGS_DEFAULT } from "./flags";
+import { vaceOptionsFromFlags } from "./edit-region";
 import type { MaskObjectOutput } from "@/lib/tools/handlers/mask-object";
 import type { ShotSelection } from "./shot-select";
 import type { CompositeResult } from "./composite";
@@ -643,6 +648,105 @@ describe("editRegionLongHandler registration", () => {
     const h = getLongHandler("edit_region");
     expect(h).toBeDefined();
     expect(h?.name).toBe("edit_region");
+  });
+});
+
+describe("runEditRegion — KARD-12 feature flags", () => {
+  it("defaults stamp all flags on and record them in the masking payload + output", async () => {
+    const { ctx, stages } = makeCtx();
+    const deps = makeDeps({ flags: KARD_FLAGS_DEFAULT });
+    const out = await runEditRegion(BASE_ARGS, ctx, deps);
+
+    const masking = stages.find((s) => s.stage === "masking");
+    expect(masking?.opts.payload).toMatchObject({ flags: KARD_FLAGS_DEFAULT });
+    expect((out as EditRegionOutput).flags).toEqual(KARD_FLAGS_DEFAULT);
+  });
+
+  it("ENABLE_FREEINIT=off drops the flag from the VACE payload", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      flags: { ...KARD_FLAGS_DEFAULT, enable_freeinit: false },
+    });
+    await runEditRegion(BASE_ARGS, ctx, deps);
+    const call = (deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(call.options.enable_freeinit).toBe(false);
+  });
+
+  it("ENABLE_MASKED_CFG=off collapses outside-mask guidance to the inside value", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      flags: { ...KARD_FLAGS_DEFAULT, enable_masked_cfg: false },
+    });
+    await runEditRegion(BASE_ARGS, ctx, deps);
+    const call = (deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(call.options.guidance_scale_outside_mask).toBe(
+      KARD_VACE_DEFAULTS.guidance_scale_inside_mask,
+    );
+  });
+
+  it("both CFG + FreeInit off — VACE runs single-scale with no freeinit", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      flags: {
+        ...KARD_FLAGS_DEFAULT,
+        enable_freeinit: false,
+        enable_masked_cfg: false,
+      },
+    });
+    await runEditRegion(BASE_ARGS, ctx, deps);
+    const opts = (deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls[0][0]
+      .options;
+    expect(opts.enable_freeinit).toBe(false);
+    expect(opts.guidance_scale_outside_mask).toBe(
+      KARD_VACE_DEFAULTS.guidance_scale_inside_mask,
+    );
+  });
+
+  it("retry attempt reuses the same flag-derived VACE options", async () => {
+    const { ctx } = makeCtx();
+    const verifyPropagation = vi
+      .fn<() => Promise<VerifyEditOutput>>()
+      .mockResolvedValueOnce({ verdict: "fail", score: 2, notes: "drift" })
+      .mockResolvedValueOnce({ verdict: "pass", score: 5, notes: "clean" });
+    const deps = makeDeps({
+      flags: { ...KARD_FLAGS_DEFAULT, enable_freeinit: false },
+      verifyPropagation,
+    });
+    await runEditRegion(BASE_ARGS, ctx, deps);
+    const calls = (deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][0].options.enable_freeinit).toBe(false);
+    expect(calls[1][0].options.enable_freeinit).toBe(false);
+  });
+
+  it("readFlags callback is used when flags literal is not provided", async () => {
+    const { ctx } = makeCtx();
+    const readFlags = vi.fn(() => ({
+      ...KARD_FLAGS_DEFAULT,
+      enable_masked_cfg: false,
+    }));
+    const deps = makeDeps({ flags: undefined, readFlags });
+    await runEditRegion(BASE_ARGS, ctx, deps);
+    expect(readFlags).toHaveBeenCalledTimes(1);
+    const call = (deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(call.options.guidance_scale_outside_mask).toBe(
+      KARD_VACE_DEFAULTS.guidance_scale_inside_mask,
+    );
+  });
+});
+
+describe("vaceOptionsFromFlags", () => {
+  it("defaults to the canonical VACE options when everything is on", () => {
+    expect(vaceOptionsFromFlags(KARD_FLAGS_DEFAULT)).toEqual(KARD_VACE_DEFAULTS);
+  });
+
+  it("mirrors the default for LORA and TARGETED_RESAMPLE (no VACE effect)", () => {
+    const out = vaceOptionsFromFlags({
+      ...KARD_FLAGS_DEFAULT,
+      enable_lora: false,
+      enable_targeted_resample: false,
+    });
+    expect(out).toEqual(KARD_VACE_DEFAULTS);
   });
 });
 

@@ -71,7 +71,9 @@ import {
 } from "./keyframe-edit";
 import {
   propagateVace as realPropagateVace,
+  KARD_VACE_DEFAULTS,
   type PropagateVaceResult,
+  type VaceOptions,
 } from "./vace-propagate";
 import {
   verifyPropagation as realVerifyPropagation,
@@ -82,6 +84,10 @@ import {
   type CompositeDeps,
   type CompositeResult,
 } from "./composite";
+import {
+  readKardFlags as realReadKardFlags,
+  type KardFlags,
+} from "./flags";
 import type { VerifyEditOutput } from "@/lib/tools/verify-edit";
 
 export type EditRegionOutput = {
@@ -108,6 +114,8 @@ export type EditRegionOutput = {
   composite_ssim: number;
   feather_px: number;
   elapsed_ms: number;
+  /** Snapshot of the ablation flags this job actually ran with. */
+  flags: KardFlags;
 };
 
 export class EditRegionError extends Error {
@@ -158,6 +166,12 @@ export type EditRegionDeps = {
   cleanupTempDir?: (dir: string) => Promise<void>;
   /** Minimum SSIM floor for the composite gate. Default 0.95 (strict 0.99 in eval). */
   minSSIM?: number;
+  /**
+   * KARD-12 ablation flags. Default reads `readKardFlags()` off
+   * `process.env`. Tests inject a literal object.
+   */
+  flags?: KardFlags;
+  readFlags?: typeof realReadKardFlags;
 };
 
 export const editRegionLongHandler: LongToolHandler = {
@@ -173,6 +187,7 @@ export async function runEditRegion(
   const parsed = editRegionInput.parse(args);
   const started = Date.now();
 
+  const flags = deps.flags ?? (deps.readFlags ?? realReadKardFlags)();
   const videosRepo = deps.videosRepo ?? defaultVideosRepo();
   const structureIntentFn = deps.structureIntent ?? realStructureIntent;
   const selectShotsFn = deps.selectShots ?? realSelectShots;
@@ -224,6 +239,9 @@ export async function runEditRegion(
       edit_class: intent.edit_class,
       selected_shots: shotSelection.selected,
       confidence: intent.confidence,
+      // KARD-12: every job stamps its flag set so ablation runs are
+      // diffable against one another in the stage log.
+      flags,
     },
   });
 
@@ -343,6 +361,8 @@ export async function runEditRegion(
     },
   });
 
+  const vaceOptions = vaceOptionsFromFlags(flags);
+
   let propagation: PropagateVaceResult;
   try {
     propagation = await propagateVaceFn({
@@ -352,6 +372,7 @@ export async function runEditRegion(
       instruction: parsed.instruction,
       depthVideoUrl: sceneGraph?.depth_map_url,
       seed: 1,
+      options: vaceOptions,
     });
   } catch (err) {
     throw new EditRegionError(
@@ -405,6 +426,7 @@ export async function runEditRegion(
         instruction: parsed.instruction,
         depthVideoUrl: sceneGraph?.depth_map_url,
         seed: propagation.seed + 100,
+        options: vaceOptions,
       });
       secondVerdict = await verifyPropagationFn({
         sourceVideoUrl: videoUrl,
@@ -534,6 +556,34 @@ export async function runEditRegion(
     composite_ssim: compResult.ssim_unmasked,
     feather_px: compResult.featherPx,
     elapsed_ms: Date.now() - started,
+    flags,
+  };
+}
+
+// ----- flag → VACE options mapping ------------------------------------------
+
+/**
+ * Collapse the KARD ablation flags into Wan VACE options. Only
+ * ENABLE_FREEINIT and ENABLE_MASKED_CFG flow into the VACE call —
+ * ENABLE_LORA gates the (parked) LORA-3 parallel slot and
+ * ENABLE_TARGETED_RESAMPLE gates the (parked) KARD-8 stage, neither
+ * of which route through the VACE payload.
+ *
+ * When ENABLE_MASKED_CFG is off, collapse outside-mask guidance to
+ * the inside value. This matches what single-scale VACE forks expect
+ * and is the cleanest "no mask-guided CFG" ablation — same headline
+ * CFG, no prompt/background separation.
+ */
+export function vaceOptionsFromFlags(flags: KardFlags): VaceOptions {
+  const inside = KARD_VACE_DEFAULTS.guidance_scale_inside_mask;
+  return {
+    ...KARD_VACE_DEFAULTS,
+    enable_freeinit: flags.enable_freeinit
+      ? KARD_VACE_DEFAULTS.enable_freeinit
+      : false,
+    guidance_scale_outside_mask: flags.enable_masked_cfg
+      ? KARD_VACE_DEFAULTS.guidance_scale_outside_mask
+      : inside,
   };
 }
 
