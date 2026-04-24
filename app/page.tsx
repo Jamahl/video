@@ -1,7 +1,5 @@
-import { Button } from "@/components/ui/button";
-import { Download } from "lucide-react";
-
 import { ChatPanel } from "@/components/chat/chat-panel";
+import { ExportButton } from "@/components/export-button";
 import { GenerateModal } from "@/components/generate-modal";
 import { PlayerVersionsRow } from "@/components/player-versions-row";
 import { UploadModal } from "@/components/upload-modal";
@@ -70,10 +68,7 @@ export default async function Home({
         <div className="flex items-center gap-2">
           <UploadModal projectId={projectId} />
           <GenerateModal />
-          <Button variant="outline" size="sm">
-            <Download data-icon="inline-start" />
-            Download MP4
-          </Button>
+          <ExportButton />
         </div>
       </header>
 

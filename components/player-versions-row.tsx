@@ -9,6 +9,7 @@ import {
 } from "@/components/version-tree";
 import { Button } from "@/components/ui/button";
 import { Undo2 } from "lucide-react";
+import { currentVideoStore } from "@/components/current-video-store";
 
 export type PlayerVersionsRowProps = {
   tree: SerializedVersionTree;
@@ -36,6 +37,12 @@ export function PlayerVersionsRow({
   const [showPrevious, setShowPrevious] = useState(false);
 
   const src = currentId ? signedUrls[currentId] ?? null : null;
+
+  // Mirror currentId into the module store so the header Export button
+  // can key off it without a shared provider.
+  useEffect(() => {
+    currentVideoStore.set(currentId);
+  }, [currentId]);
 
   // Refresh latest mask whenever the selected video changes.
   useEffect(() => {
