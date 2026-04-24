@@ -54,7 +54,7 @@ export type EvalManifest = z.infer<typeof evalManifestSchema>;
 
 /** PRD §11 — Week-3 recolor gate + Week-4 all-modes gate targets per class. */
 export const EVAL_CLIP_TARGETS: Record<EditClass, number> = {
-  recolor: 30,
+  recolor: 50,
   remove: 10,
   insert: 10,
 };

@@ -270,6 +270,186 @@
       "instruction": "recolor the pumpkin to ghostly white",
       "preserve_region_description": "stem, porch, leaves",
       "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-031",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000031",
+      "edit_class": "recolor",
+      "object_description": "red guitar strap",
+      "instruction": "recolor the strap to worn caramel leather",
+      "preserve_region_description": "guitar body, strings, musician",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-032",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000032",
+      "edit_class": "recolor",
+      "object_description": "green traffic light housing",
+      "instruction": "recolor the traffic light housing to matte black",
+      "preserve_region_description": "bulbs, intersection, sky",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-033",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000033",
+      "edit_class": "recolor",
+      "object_description": "yellow raincoat",
+      "instruction": "recolor the raincoat to navy with matte finish",
+      "preserve_region_description": "boots, puddles, umbrella",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-034",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000034",
+      "edit_class": "recolor",
+      "object_description": "white running shorts",
+      "instruction": "recolor the shorts to royal blue",
+      "preserve_region_description": "legs, shoes, running track",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-035",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000035",
+      "edit_class": "recolor",
+      "object_description": "orange life vest",
+      "instruction": "recolor the life vest to hi-vis lime green",
+      "preserve_region_description": "boat, water, wearer",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-036",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000036",
+      "edit_class": "recolor",
+      "object_description": "teal food truck exterior",
+      "instruction": "recolor the food truck exterior to matte charcoal",
+      "preserve_region_description": "signage, window, customers",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-037",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000037",
+      "edit_class": "recolor",
+      "object_description": "white ceramic bathtub",
+      "instruction": "recolor the bathtub to glossy jet black",
+      "preserve_region_description": "tile walls, plumbing fixtures, towels",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-038",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000038",
+      "edit_class": "recolor",
+      "object_description": "pink cotton candy",
+      "instruction": "recolor the cotton candy to sky blue",
+      "preserve_region_description": "paper cone, hand, fair background",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-039",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000039",
+      "edit_class": "recolor",
+      "object_description": "beige office chair",
+      "instruction": "recolor the office chair to forest green fabric",
+      "preserve_region_description": "armrests, wheels, desk, occupant",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-040",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000040",
+      "edit_class": "recolor",
+      "object_description": "red tennis racket grip",
+      "instruction": "recolor the racket grip to neon yellow",
+      "preserve_region_description": "strings, frame, player's hand",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-041",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000041",
+      "edit_class": "recolor",
+      "object_description": "grey concrete retaining wall",
+      "instruction": "recolor the retaining wall to weathered terracotta",
+      "preserve_region_description": "plants growing over it, sidewalk, pedestrians",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-042",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000042",
+      "edit_class": "recolor",
+      "object_description": "white dinner plate",
+      "instruction": "recolor the dinner plate to deep cobalt blue",
+      "preserve_region_description": "food on the plate, cutlery, table linen",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-043",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000043",
+      "edit_class": "recolor",
+      "object_description": "red ski jacket",
+      "instruction": "recolor the ski jacket to arctic ice blue",
+      "preserve_region_description": "goggles, helmet, snow, pants",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-044",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000044",
+      "edit_class": "recolor",
+      "object_description": "yellow mustard bottle",
+      "instruction": "recolor the mustard bottle to deep ketchup red",
+      "preserve_region_description": "label, cap, kitchen counter",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-045",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000045",
+      "edit_class": "recolor",
+      "object_description": "black dog collar",
+      "instruction": "recolor the dog collar to bright coral pink",
+      "preserve_region_description": "dog fur, leash, tag, scene",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-046",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000046",
+      "edit_class": "recolor",
+      "object_description": "red barn",
+      "instruction": "recolor the barn to pale sage green",
+      "preserve_region_description": "roof, surrounding fields, livestock, sky",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-047",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000047",
+      "edit_class": "recolor",
+      "object_description": "blue curtains",
+      "instruction": "recolor the curtains to cream with subtle texture",
+      "preserve_region_description": "window, furniture, room lighting",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-048",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000048",
+      "edit_class": "recolor",
+      "object_description": "yellow kayak",
+      "instruction": "recolor the kayak to deep crimson red",
+      "preserve_region_description": "paddler, paddle, water, splash",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-049",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000049",
+      "edit_class": "recolor",
+      "object_description": "tan suede boots",
+      "instruction": "recolor the boots to oxblood leather",
+      "preserve_region_description": "jeans, laces, floor",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-050",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000050",
+      "edit_class": "recolor",
+      "object_description": "white helicopter body",
+      "instruction": "recolor the helicopter body to safety orange",
+      "preserve_region_description": "rotor blades, cockpit glass, ground staff",
+      "quality_score_threshold": 0.8
     }
   ]
 }

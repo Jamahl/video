@@ -47,7 +47,7 @@ The script:
 
 ## Pre-run checklist
 
-- [ ] `fixtures/eval/recolor.json` has ≥ 50 clips (currently 30 — extend first).
+- [x] `fixtures/eval/recolor.json` has ≥ 50 clips (50 at head).
 - [ ] Every `source_video_id` in the manifest resolves in the `videos` table.
 - [ ] Replicate account has ≥ $100 credit to avoid the 6-req/min throttle.
 - [ ] `verify_edit` (INTEL-4) is green on the dev set.
