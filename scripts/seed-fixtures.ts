@@ -31,7 +31,7 @@ import { BUCKETS } from "@/lib/clients/supabase";
 import { SAMPLE_ASSETS, type SampleAsset } from "@/lib/fixtures/sample-assets";
 
 // Stable demo project id — re-running seed must resolve to the same row.
-export const DEMO_PROJECT_ID = "00000000-0000-0000-0000-0000000f1xde";
+export const DEMO_PROJECT_ID = "00000000-0000-0000-0000-000000000001";
 export const DEMO_PROJECT_NAME = "Demo Fixtures";
 
 // Where this script looks for the source bytes of each SampleAsset. We try
