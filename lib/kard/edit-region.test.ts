@@ -131,6 +131,7 @@ function stubMask(): MaskObjectOutput {
     florence_confidence: 0.9,
     storage_key: `${BUCKETS.masks}/${VIDEO_ID}/matte.mp4`,
     prompt_hash: "hash-x",
+    cached: false,
   };
 }
 
