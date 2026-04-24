@@ -88,6 +88,7 @@ import {
   readKardFlags as realReadKardFlags,
   type KardFlags,
 } from "./flags";
+import { buildPipelinePrompts } from "./prompt-builder";
 import type { VerifyEditOutput } from "@/lib/tools/verify-edit";
 
 export type EditRegionOutput = {
@@ -230,6 +231,15 @@ export async function runEditRegion(
   const video = await videosRepo.getById(parsed.video_id);
   const videoUrl = await videosRepo.getPlaybackUrl(video);
 
+  // Mode-aware prompts: remove rewrites Flux / VACE as an inpaint
+  // directive while keeping the user's original text for the verifier.
+  // Other modes pass through verbatim until KARD-10/11.
+  const prompts = buildPipelinePrompts({
+    mode: parsed.mode,
+    instruction: parsed.instruction,
+    object_description: parsed.object_description,
+  });
+
   // ---- 1. Masking -----------------------------------------------------
 
   await ctx.emitStage("masking", {
@@ -340,7 +350,7 @@ export async function runEditRegion(
     editResult = await editKeyframeFn({
       anchorImageUrl: anchorUrl,
       maskImageUrl: mask.mask_url,
-      instruction: parsed.instruction,
+      instruction: prompts.fluxPrompt,
       depthImageUrl: sceneGraph?.depth_map_url,
     });
   } catch (err) {
@@ -369,7 +379,7 @@ export async function runEditRegion(
       sourceVideoUrl: videoUrl,
       maskVideoUrl: mask.mask_url,
       editedAnchorImageUrl: editResult.editedImageUrl,
-      instruction: parsed.instruction,
+      instruction: prompts.vacePrompt,
       depthVideoUrl: sceneGraph?.depth_map_url,
       seed: 1,
       options: vaceOptions,
@@ -393,7 +403,7 @@ export async function runEditRegion(
     verdict = await verifyPropagationFn({
       sourceVideoUrl: videoUrl,
       propagatedVideoUrl: propagation.videoUrl,
-      instruction: parsed.instruction,
+      instruction: prompts.verifyPrompt,
       maskPreviewUrl: mask.mask_url,
     });
   } catch (err) {
@@ -423,7 +433,7 @@ export async function runEditRegion(
         sourceVideoUrl: videoUrl,
         maskVideoUrl: mask.mask_url,
         editedAnchorImageUrl: editResult.editedImageUrl,
-        instruction: parsed.instruction,
+        instruction: prompts.vacePrompt,
         depthVideoUrl: sceneGraph?.depth_map_url,
         seed: propagation.seed + 100,
         options: vaceOptions,
@@ -431,7 +441,7 @@ export async function runEditRegion(
       secondVerdict = await verifyPropagationFn({
         sourceVideoUrl: videoUrl,
         propagatedVideoUrl: secondPropagation.videoUrl,
-        instruction: parsed.instruction,
+        instruction: prompts.verifyPrompt,
         maskPreviewUrl: mask.mask_url,
       });
     } catch (err) {

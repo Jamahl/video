@@ -735,6 +735,95 @@ describe("runEditRegion — KARD-12 feature flags", () => {
   });
 });
 
+describe("runEditRegion — KARD-9 remove mode", () => {
+  const REMOVE_ARGS = {
+    video_id: VIDEO_ID,
+    object_description: "the white coffee cup",
+    instruction: "remove the coffee cup from the table",
+    mode: "remove" as const,
+  };
+
+  it("rewrites Flux + VACE prompts with an inpaint directive", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    const vaceCall = (deps.propagateVace as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+
+    expect(fluxCall.instruction).toMatch(/remove the white coffee cup/i);
+    expect(fluxCall.instruction).toMatch(/inpaint/i);
+    expect(fluxCall.instruction).toMatch(/outside the mask/i);
+    expect(vaceCall.instruction).toBe(fluxCall.instruction);
+  });
+
+  it("keeps the user's original instruction for the verifier", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+
+    const verifyCall = (
+      deps.verifyPropagation as ReturnType<typeof vi.fn>
+    ).mock.calls[0][0];
+    expect(verifyCall.instruction).toBe(
+      "remove the coffee cup from the table",
+    );
+  });
+
+  it("emits mode=remove in the masking stage payload", async () => {
+    const { ctx, stages } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+    const masking = stages.find((s) => s.stage === "masking");
+    expect(masking?.opts.payload).toMatchObject({ mode: "remove" });
+  });
+
+  it("does not emit scene_graph for remove mode", async () => {
+    const { ctx, stages } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+    expect(stages.map((s) => s.stage)).not.toContain("scene_graph");
+    expect(deps.extractSceneGraph).not.toHaveBeenCalled();
+  });
+
+  it("retry uses the rewritten inpaint prompt, not the user's text", async () => {
+    const { ctx } = makeCtx();
+    const verifyPropagation = vi
+      .fn<() => Promise<VerifyEditOutput>>()
+      .mockResolvedValueOnce({ verdict: "fail", score: 2, notes: "still visible" })
+      .mockResolvedValueOnce({ verdict: "pass", score: 5, notes: "clean" });
+    const deps = makeDeps({ verifyPropagation });
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+
+    const vaceCalls = (deps.propagateVace as ReturnType<typeof vi.fn>).mock
+      .calls;
+    expect(vaceCalls).toHaveLength(2);
+    for (const c of vaceCalls) {
+      expect(c[0].instruction).toMatch(/inpaint/i);
+    }
+    // Verifier always sees the user instruction, including on retry.
+    const verifyCalls = (
+      deps.verifyPropagation as ReturnType<typeof vi.fn>
+    ).mock.calls;
+    expect(verifyCalls).toHaveLength(2);
+    for (const c of verifyCalls) {
+      expect(c[0].instruction).toBe("remove the coffee cup from the table");
+    }
+  });
+
+  it("returns mode=remove in the EditRegionOutput", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      structureIntent: vi.fn(async () => stubIntent("removal")),
+    });
+    const out = await runEditRegion(REMOVE_ARGS, ctx, deps);
+    expect(out.mode).toBe("remove");
+    expect(out.edit_class).toBe("removal");
+  });
+});
+
 describe("vaceOptionsFromFlags", () => {
   it("defaults to the canonical VACE options when everything is on", () => {
     expect(vaceOptionsFromFlags(KARD_FLAGS_DEFAULT)).toEqual(KARD_VACE_DEFAULTS);
