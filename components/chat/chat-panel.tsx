@@ -11,6 +11,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { ChatMessage } from "@/lib/chat/request";
 
+import { subscribeChatSend } from "./bus";
 import { JobProgress } from "./job-progress";
 import { chatReducer, initialState } from "./reducer";
 import { parseSSE } from "./sse-parse";
@@ -37,6 +38,13 @@ export function ChatPanel() {
     activeJobIds,
     onEvent: (msg) => dispatch({ type: "realtime_job_event", event: msg }),
   });
+
+  const sendRef = useRef<((text: string) => Promise<void>) | null>(null);
+  useEffect(() => {
+    return subscribeChatSend((text) => {
+      void sendRef.current?.(text);
+    });
+  }, []);
 
   const send = useCallback(
     async (text: string) => {
@@ -125,6 +133,12 @@ export function ChatPanel() {
     },
     [sending],
   );
+
+  // Bind latest send into the ref so the window-event bus always invokes
+  // the freshest closure without re-subscribing every render.
+  useEffect(() => {
+    sendRef.current = send;
+  }, [send]);
 
   const smokeRealtime = useCallback(async () => {
     if (sending) return;

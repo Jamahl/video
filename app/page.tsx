@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
 
 import { ChatPanel } from "@/components/chat/chat-panel";
+import { GenerateModal } from "@/components/generate-modal";
 import { PlayerVersionsRow } from "@/components/player-versions-row";
 import {
   pickInitialCurrent,
@@ -77,10 +78,13 @@ export default async function Home({
     >
       <header className="flex items-center justify-between border-b border-border px-6 py-3">
         <h1 className="text-sm font-medium">Untitled project</h1>
-        <Button variant="outline" size="sm">
-          <Download data-icon="inline-start" />
-          Download MP4
-        </Button>
+        <div className="flex items-center gap-2">
+          <GenerateModal />
+          <Button variant="outline" size="sm">
+            <Download data-icon="inline-start" />
+            Download MP4
+          </Button>
+        </div>
       </header>
 
       <PlayerVersionsRow
