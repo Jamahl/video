@@ -1,0 +1,95 @@
+{
+  "edit_class": "remove",
+  "clips": [
+    {
+      "clip_id": "remove-001",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000001",
+      "edit_class": "remove",
+      "object_description": "person walking on the left side",
+      "instruction": "remove the person walking on the left side of the frame",
+      "preserve_region_description": "other pedestrians, street, buildings",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-002",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000002",
+      "edit_class": "remove",
+      "object_description": "parked red car in the background",
+      "instruction": "remove the red car parked in the background",
+      "preserve_region_description": "foreground subject, road, sidewalk",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-003",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000003",
+      "edit_class": "remove",
+      "object_description": "trash can beside the subject",
+      "instruction": "remove the trash can beside the subject",
+      "preserve_region_description": "subject, sidewalk, wall",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-004",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000004",
+      "edit_class": "remove",
+      "object_description": "plane flying through the sky",
+      "instruction": "remove the plane flying through the sky",
+      "preserve_region_description": "ground, people, other sky elements",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-005",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000005",
+      "edit_class": "remove",
+      "object_description": "microphone boom dipping into frame",
+      "instruction": "remove the boom microphone that dips into the top of the frame",
+      "preserve_region_description": "actors, set, dialogue timing",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-006",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000006",
+      "edit_class": "remove",
+      "object_description": "power lines across the sky",
+      "instruction": "remove the power lines running across the sky",
+      "preserve_region_description": "sky, horizon, buildings, trees",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-007",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000007",
+      "edit_class": "remove",
+      "object_description": "reflection of camera operator in mirror",
+      "instruction": "remove the camera operator's reflection from the mirror",
+      "preserve_region_description": "mirror frame, subject, lighting in room",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-008",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000008",
+      "edit_class": "remove",
+      "object_description": "dog running across the grass",
+      "instruction": "remove the dog running across the grass",
+      "preserve_region_description": "grass texture, people sitting, trees",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-009",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000009",
+      "edit_class": "remove",
+      "object_description": "graffiti tag on the wall",
+      "instruction": "remove the graffiti tag from the brick wall",
+      "preserve_region_description": "brick texture, sidewalk, passersby",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "remove-010",
+      "source_video_id": "c9a1b002-0000-4000-8000-000000000010",
+      "edit_class": "remove",
+      "object_description": "lens flare in top-right corner",
+      "instruction": "remove the lens flare from the top-right corner",
+      "preserve_region_description": "main subject, scene color, contrast",
+      "quality_score_threshold": 0.8
+    }
+  ]
+}

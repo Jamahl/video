@@ -1,0 +1,275 @@
+{
+  "edit_class": "recolor",
+  "clips": [
+    {
+      "clip_id": "recolor-001",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000001",
+      "edit_class": "recolor",
+      "object_description": "red jacket",
+      "instruction": "change the jacket from red to emerald green",
+      "preserve_region_description": "face, hands, and street background",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-002",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000002",
+      "edit_class": "recolor",
+      "object_description": "yellow taxi",
+      "instruction": "make the taxi black",
+      "preserve_region_description": "road, other vehicles, pedestrians",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-003",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000003",
+      "edit_class": "recolor",
+      "object_description": "white sneakers",
+      "instruction": "recolor the sneakers to neon pink",
+      "preserve_region_description": "pants, floor, laces shape",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-004",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000004",
+      "edit_class": "recolor",
+      "object_description": "blue surfboard",
+      "instruction": "change the surfboard to a burnt orange",
+      "preserve_region_description": "surfer, wave, ocean",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-005",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000005",
+      "edit_class": "recolor",
+      "object_description": "green bicycle",
+      "instruction": "recolor the bicycle to cherry red",
+      "preserve_region_description": "rider, path, scenery",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-006",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000006",
+      "edit_class": "recolor",
+      "object_description": "black umbrella",
+      "instruction": "change the umbrella to a transparent yellow",
+      "preserve_region_description": "person holding it, rainy street",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-007",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000007",
+      "edit_class": "recolor",
+      "object_description": "red apple",
+      "instruction": "turn the apple green",
+      "preserve_region_description": "table, hand picking it up",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-008",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000008",
+      "edit_class": "recolor",
+      "object_description": "pink flamingo",
+      "instruction": "change the flamingo to pure white",
+      "preserve_region_description": "water, other birds, sky",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-009",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000009",
+      "edit_class": "recolor",
+      "object_description": "brown wooden door",
+      "instruction": "recolor the door to matte navy blue",
+      "preserve_region_description": "walls, handle, ground",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-010",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000010",
+      "edit_class": "recolor",
+      "object_description": "silver laptop",
+      "instruction": "make the laptop space gray",
+      "preserve_region_description": "desk, hands, screen content",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-011",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000011",
+      "edit_class": "recolor",
+      "object_description": "orange basketball",
+      "instruction": "recolor the basketball to deep purple",
+      "preserve_region_description": "player, court, crowd",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-012",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000012",
+      "edit_class": "recolor",
+      "object_description": "green leaves on the tree",
+      "instruction": "change the leaves to autumn orange",
+      "preserve_region_description": "trunk, sky, ground",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-013",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000013",
+      "edit_class": "recolor",
+      "object_description": "red lipstick",
+      "instruction": "change the lipstick to a deep plum",
+      "preserve_region_description": "skin, eyes, hair, background",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-014",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000014",
+      "edit_class": "recolor",
+      "object_description": "white coffee cup",
+      "instruction": "make the coffee cup matte black",
+      "preserve_region_description": "coffee surface, saucer, table",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-015",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000015",
+      "edit_class": "recolor",
+      "object_description": "yellow school bus",
+      "instruction": "recolor the bus to forest green",
+      "preserve_region_description": "road, windows, driver",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-016",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000016",
+      "edit_class": "recolor",
+      "object_description": "blue hoodie",
+      "instruction": "change the hoodie to charcoal gray",
+      "preserve_region_description": "face, hands, scene",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-017",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000017",
+      "edit_class": "recolor",
+      "object_description": "red brick wall",
+      "instruction": "recolor the brick wall to off-white",
+      "preserve_region_description": "windows, mortar lines, pedestrians",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-018",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000018",
+      "edit_class": "recolor",
+      "object_description": "white wedding dress",
+      "instruction": "recolor the dress to blush pink",
+      "preserve_region_description": "skin, bouquet, backdrop",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-019",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000019",
+      "edit_class": "recolor",
+      "object_description": "black sports car",
+      "instruction": "change the car to pearl white",
+      "preserve_region_description": "road, sky, driver silhouette",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-020",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000020",
+      "edit_class": "recolor",
+      "object_description": "brown leather handbag",
+      "instruction": "recolor the handbag to crimson",
+      "preserve_region_description": "person, coat, metallic clasp",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-021",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000021",
+      "edit_class": "recolor",
+      "object_description": "blue swimming pool water",
+      "instruction": "tint the pool water teal green",
+      "preserve_region_description": "swimmers, tiles, deck",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-022",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000022",
+      "edit_class": "recolor",
+      "object_description": "green broccoli on plate",
+      "instruction": "recolor the broccoli to deep purple",
+      "preserve_region_description": "plate, other food, hands",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-023",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000023",
+      "edit_class": "recolor",
+      "object_description": "red fire hydrant",
+      "instruction": "recolor the hydrant to safety yellow",
+      "preserve_region_description": "sidewalk, grass, passing cars",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-024",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000024",
+      "edit_class": "recolor",
+      "object_description": "white birthday cake",
+      "instruction": "change the cake frosting to pastel lavender",
+      "preserve_region_description": "candles, plate, table decor",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-025",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000025",
+      "edit_class": "recolor",
+      "object_description": "blue denim jeans",
+      "instruction": "recolor the jeans to forest khaki",
+      "preserve_region_description": "shoes, torso, scene",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-026",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000026",
+      "edit_class": "recolor",
+      "object_description": "white marble countertop",
+      "instruction": "recolor the countertop to black marble",
+      "preserve_region_description": "appliances, cabinets, hands",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-027",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000027",
+      "edit_class": "recolor",
+      "object_description": "pink roses in vase",
+      "instruction": "change the roses to deep burgundy",
+      "preserve_region_description": "vase, leaves, table",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-028",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000028",
+      "edit_class": "recolor",
+      "object_description": "green John Deere tractor",
+      "instruction": "recolor the tractor to bright red",
+      "preserve_region_description": "field, driver, sky",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-029",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000029",
+      "edit_class": "recolor",
+      "object_description": "navy blue suit jacket",
+      "instruction": "recolor the jacket to chocolate brown",
+      "preserve_region_description": "shirt, tie, face",
+      "quality_score_threshold": 0.8
+    },
+    {
+      "clip_id": "recolor-030",
+      "source_video_id": "c9a1b001-0000-4000-8000-000000000030",
+      "edit_class": "recolor",
+      "object_description": "orange pumpkin",
+      "instruction": "recolor the pumpkin to ghostly white",
+      "preserve_region_description": "stem, porch, leaves",
+      "quality_score_threshold": 0.8
+    }
+  ]
+}
