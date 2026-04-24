@@ -16,6 +16,7 @@ import { addMusicHandler } from "./add-music";
 import { addSfxHandler } from "./add-sfx";
 import { colorGradeHandler } from "./color-grade";
 import { changeAspectRatioHandler } from "./change-aspect-ratio";
+import { exportVideoHandler } from "./export-video";
 
 let registered = false;
 
@@ -36,4 +37,5 @@ export function registerDetHandlers(force = false): void {
     class: "deterministic",
     run: changeAspectRatioHandler,
   });
+  registerHandler("export_video", { class: "deterministic", run: exportVideoHandler });
 }
