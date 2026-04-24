@@ -7,7 +7,7 @@
 // long-job path. Kept pure-Node so DET-2..DET-11 can reuse inside tests.
 
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createWriteStream, createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,10 +25,19 @@ import {
 import type { LongJobMessage } from "@/lib/tools/types";
 
 export type FfmpegInput = {
-  /** Signed URL to download, or absolute file path on disk (prefixed file://). */
-  url: string;
+  /**
+   * Signed URL to download, `file://<abs>` for a local file, or empty when
+   * `content` is supplied. Ignored when `content` is set.
+   */
+  url?: string;
   /** Filename inside the ffmpeg working directory, e.g. "in0.mp4". */
   name: string;
+  /**
+   * Inline content written verbatim into the workdir under `name`. Use for
+   * generated artifacts like ASS subtitle files that don't come from storage.
+   * Takes priority over `url`.
+   */
+  content?: string | Buffer | Uint8Array;
 };
 
 export type FfmpegOutput = {
@@ -130,6 +139,20 @@ export async function runFfmpeg(
     });
     for (const input of inputs) {
       const dst = join(workdir, input.name);
+      if (input.content !== undefined) {
+        await writeFile(
+          dst,
+          typeof input.content === "string"
+            ? input.content
+            : Buffer.isBuffer(input.content)
+            ? input.content
+            : Buffer.from(input.content),
+        );
+        continue;
+      }
+      if (!input.url) {
+        throw new Error(`runFfmpeg: input ${input.name} has neither url nor content`);
+      }
       await download(input.url, dst);
     }
 

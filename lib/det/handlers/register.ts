@@ -10,6 +10,7 @@ import { trimHandler } from "./trim";
 import { changeSpeedHandler } from "./change-speed";
 import { concatHandler } from "./concat";
 import { splitHandler } from "./split";
+import { addCaptionsHandler } from "./add-captions";
 
 let registered = false;
 
@@ -21,4 +22,5 @@ export function registerDetHandlers(force = false): void {
   registerHandler("change_speed", { class: "deterministic", run: changeSpeedHandler });
   registerHandler("concat", { class: "deterministic", run: concatHandler });
   registerHandler("split", { class: "deterministic", run: splitHandler });
+  registerHandler("add_captions", { class: "deterministic", run: addCaptionsHandler });
 }
