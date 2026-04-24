@@ -1,0 +1,11 @@
+{
+  "$schema": "VER fixture set consumed by scripts/ver-regression-gate.ts and ver-eval-report.ts.",
+  "notes": [
+    "Populate this with real (parent_video_id, edited_video_id) pairs once seed-fixtures lands (DB track).",
+    "Until then the regression gate stays green by default — the script short-circuits when items=[]",
+    "and the CI job stays gated behind RUN_LIVE=1. Replace with concrete IDs + edit descriptions",
+    "as soon as the Supabase fixtures bucket has matching rows."
+  ],
+  "min_pass_rate": 0.8,
+  "items": []
+}
