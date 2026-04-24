@@ -9,7 +9,6 @@ import {
   pickInitialCurrent,
   serializeVersionTree,
 } from "@/components/version-tree-serialize";
-import type { MaskOverlay } from "@/components/video-player";
 import { getVersionTree } from "@/lib/repo/version-tree";
 import { signStorageKey } from "@/lib/storage";
 
@@ -18,17 +17,6 @@ export const dynamic = "force-dynamic";
 
 // DB-6 seed project.
 const DEMO_PROJECT_ID = "00000000-0000-0000-0000-0000000f1xde";
-
-// Synthetic mask demo so the overlay toggle has something to render before
-// MASK-4 wires real masks. Half-opacity green rectangle = "jacket" region.
-const DEMO_MASK_SVG = encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><rect x="32" y="38" width="36" height="40" rx="4" fill="#22c55e" fill-opacity="0.55"/></svg>`,
-);
-const DEMO_MASK: MaskOverlay = {
-  src: `data:image/svg+xml;utf8,${DEMO_MASK_SVG}`,
-  visible: true,
-  opacity: 0.7,
-};
 
 type SearchParams = Promise<{
   project_id?: string | string[];
@@ -93,7 +81,6 @@ export default async function Home({
         tree={serialized}
         signedUrls={signedUrls}
         initialCurrentId={initialCurrentId}
-        maskOverlay={DEMO_MASK}
       />
 
       <section

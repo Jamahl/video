@@ -1,7 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye, EyeOff, Maximize2, Pause, Play } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  Maximize2,
+  MousePointerClick,
+  Pause,
+  Play,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +31,29 @@ export type VideoPlayerProps = {
   maskOverlay?: MaskOverlay;
   className?: string;
   emptyLabel?: string;
+  /**
+   * FE-7 · When supplied, enables a "correct mask" toggle in the controls.
+   * Clicks on the video surface in correct-mode fire onMaskClick with the
+   * normalized 0..100 % position and current time in seconds.
+   */
+  onMaskClick?: (x_pct: number, y_pct: number, frame_t: number) => void;
 };
+
+export function computeClickPct(
+  ev: { clientX: number; clientY: number },
+  rect: { left: number; top: number; width: number; height: number },
+): { x_pct: number; y_pct: number } {
+  const x = ((ev.clientX - rect.left) / rect.width) * 100;
+  const y = ((ev.clientY - rect.top) / rect.height) * 100;
+  return {
+    x_pct: clamp(x, 0, 100),
+    y_pct: clamp(y, 0, 100),
+  };
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, n));
+}
 
 export function VideoPlayer({
   src,
@@ -32,6 +61,7 @@ export function VideoPlayer({
   maskOverlay,
   className,
   emptyLabel,
+  onMaskClick,
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,6 +69,7 @@ export function VideoPlayer({
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [showMask, setShowMask] = useState(maskOverlay?.visible ?? true);
+  const [correcting, setCorrecting] = useState(false);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -108,9 +139,20 @@ export function VideoPlayer({
         ref={videoRef}
         src={src}
         poster={poster}
-        className="absolute inset-0 h-full w-full object-contain"
+        className={cn(
+          "absolute inset-0 h-full w-full object-contain",
+          correcting && "cursor-crosshair",
+        )}
         playsInline
-        onClick={toggle}
+        onClick={(e) => {
+          if (correcting && onMaskClick) {
+            const rect = (e.currentTarget as HTMLVideoElement).getBoundingClientRect();
+            const { x_pct, y_pct } = computeClickPct(e, rect);
+            onMaskClick(x_pct, y_pct, videoRef.current?.currentTime ?? 0);
+            return;
+          }
+          toggle();
+        }}
       />
       {maskOverlay && showMask ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -119,9 +161,18 @@ export function VideoPlayer({
           alt=""
           aria-hidden
           className="pointer-events-none absolute inset-0 h-full w-full object-contain mix-blend-screen"
-          style={{ opacity: maskOverlay.opacity ?? 0.6 }}
+          style={{ opacity: (maskOverlay.opacity ?? 0.6) * (correcting ? 0.6 : 1) }}
           data-region="mask-overlay"
         />
+      ) : null}
+
+      {correcting ? (
+        <div
+          className="pointer-events-none absolute left-1/2 top-3 -translate-x-1/2 rounded-md bg-black/70 px-3 py-1.5 text-[11px] text-zinc-100"
+          data-region="mask-correct-banner"
+        >
+          Click the object to correct the mask.
+        </div>
       ) : null}
 
       <div
@@ -163,6 +214,23 @@ export function VideoPlayer({
             className="text-zinc-100 hover:bg-white/10 hover:text-white"
           >
             {showMask ? <Eye /> : <EyeOff />}
+          </Button>
+        ) : null}
+
+        {onMaskClick ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => setCorrecting((c) => !c)}
+            aria-label={correcting ? "Exit correct mode" : "Correct mask"}
+            aria-pressed={correcting}
+            className={cn(
+              "text-zinc-100 hover:bg-white/10 hover:text-white",
+              correcting && "bg-white/20 text-white",
+            )}
+            title="Click a point on the object to regenerate the mask"
+          >
+            <MousePointerClick />
           </Button>
         ) : null}
 
