@@ -20,6 +20,58 @@ All 11 Phase-1 tracks complete and merged — ORC, DB, FE, INTEL, MASK, SG, GEN,
 1. `pnpm dev` — Next.js at http://localhost:3000
 2. `pnpm trigger:dev` — Trigger.dev worker for long jobs (generation, KARD, DET). Loads `.env.local` automatically.
 
+## Pipeline
+
+User types in chat → video edit lands in version tree. Stages:
+
+### 1. Chat → orchestrator
+- Browser posts to `/api/chat` with `{project_id, video_id, messages}`
+- GPT-4o reads PRD system prompt + current video context (`prompts/system.ts`)
+- GPT picks tool (`edit_region`, `generate_video`, `trim`, etc.) from the frozen registry (`lib/tools/schemas.ts`)
+
+### 2. Dispatcher (`lib/tools/dispatch.ts`)
+- Validates tool args via zod
+- Auto-injects valid `video_id` if GPT hallucinates a bad one (`lib/chat/loop.ts`)
+- Inserts `jobs` row, emits `started` event
+- Branches by tool class:
+  - **Deterministic** (trim, captions, etc.) → runs inline
+  - **Long** (generate_video, edit_region, restyle) → enqueues a Trigger.dev task
+
+### 3. Trigger.dev worker (long jobs)
+- Picks up task, runs the registered `LongToolHandler` (`lib/tools/handlers.ts`)
+- Emits stage events → `jobs.stage_logs_json` + Supabase Realtime broadcast on `jobChannel(job_id)`
+
+### 4. KARD `edit_region` (the big one — `lib/kard/edit-region.ts`)
+
+```
+intent (GPT-4o-mini)         → {edit_class, object_description, instruction, preserve, ...}
+shot-select (GPT-4o vision)  → shots containing the object
+masking                      → Florence-2 → SAM2 → RobustVideoMatting (regional alpha matte)
+scene_graph (if insert/bg)   → Depth-Any-Video + GPT-4o scene reasoning
+keyframe_edit                → Flux Kontext edits anchor frame + GPT verifier (soft-pass on empty)
+propagating                  → wan-2.7-videoedit (MVP global-edit)
+                               [regional ali-vilab/vace plumbing kept in code for future swap]
+verifying                    → GPT-4o scores propagation 1-5
+retrying                     → reseed + retry, or targeted frame resample if ENABLE_TARGETED_RESAMPLE
+compositing                  → [MVP: use propagated output as-is; regional alphamerge disabled]
+downloading                  → upload to Supabase videos/ bucket, create child videos row
+```
+
+Feature flags (`lib/kard/flags.ts`): `ENABLE_LORA`, `ENABLE_FREEINIT`, `ENABLE_MASKED_CFG`, `ENABLE_TARGETED_RESAMPLE`.
+
+### 5. Frontend gets updates
+- SSE stream from `/api/chat` pushes `job` events → chat UI
+- Supabase Realtime channel per `job_id` pushes stage events independently (`components/chat/use-job-realtime.ts`)
+- On `completed` event → `window.location.reload()`
+- Version tree + player re-render from the RSC with the new child video
+- Chat state persists to localStorage across reloads
+
+### Key infra
+- **Supabase**: `projects`, `videos`, `masks`, `scene_graphs`, `loras`, `messages`, `jobs`, `eval_runs` + Realtime + Storage buckets (`videos/`, `masks/`, `thumbs/`, `audio/`, `exports/`, `fixtures/`)
+- **Replicate**: Florence-2, SAM2, RVM, Flux Kontext, Wan 2.2 / 2.7, Kling, Veo
+- **OpenAI**: GPT-4o (orchestrator + verifiers), GPT-4o-mini (intent/shot-select), Whisper (transcribe)
+- **Trigger.dev**: long-job queue for generation + KARD (`trigger/long-job.ts`)
+
 ## Prerequisites
 
 - Node.js 22+ (scaffolded on Node 24)
