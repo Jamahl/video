@@ -12,6 +12,14 @@ export const KARD_REPLICATE_MODELS = {
     // Replicate and lock before Week-3 gate.
     version: "0f1178f5a27e9aa2d2d39c8a43c110f7fa7cbf64062ff04a04cd40899e546065",
   },
+  // Wan VACE — regional propagation (KARD-5). Takes source video +
+  // per-frame mask + edited anchor + instruction; propagates the anchor
+  // edit across frames inside the mask. Owned by ali-vilab.
+  // Provisional pin — refresh at first live integration.
+  wanVace: {
+    slug: "ali-vilab/vace",
+    version: "3fa6a6da6e2c6c36cd93b8f3e2d70fb6bc8fe3d76f842e4d9f84b5e5b7de42ad",
+  },
 } as const;
 
 export type KardReplicateModelId =
