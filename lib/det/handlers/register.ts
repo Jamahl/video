@@ -14,6 +14,7 @@ import { addCaptionsHandler } from "./add-captions";
 import { addTextOverlayHandler } from "./add-text-overlay";
 import { addMusicHandler } from "./add-music";
 import { addSfxHandler } from "./add-sfx";
+import { colorGradeHandler } from "./color-grade";
 
 let registered = false;
 
@@ -29,4 +30,5 @@ export function registerDetHandlers(force = false): void {
   registerHandler("add_text_overlay", { class: "deterministic", run: addTextOverlayHandler });
   registerHandler("add_music", { class: "deterministic", run: addMusicHandler });
   registerHandler("add_sfx", { class: "deterministic", run: addSfxHandler });
+  registerHandler("color_grade", { class: "deterministic", run: colorGradeHandler });
 }
