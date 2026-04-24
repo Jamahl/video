@@ -15,6 +15,7 @@ import { addTextOverlayHandler } from "./add-text-overlay";
 import { addMusicHandler } from "./add-music";
 import { addSfxHandler } from "./add-sfx";
 import { colorGradeHandler } from "./color-grade";
+import { changeAspectRatioHandler } from "./change-aspect-ratio";
 
 let registered = false;
 
@@ -31,4 +32,8 @@ export function registerDetHandlers(force = false): void {
   registerHandler("add_music", { class: "deterministic", run: addMusicHandler });
   registerHandler("add_sfx", { class: "deterministic", run: addSfxHandler });
   registerHandler("color_grade", { class: "deterministic", run: colorGradeHandler });
+  registerHandler("change_aspect_ratio", {
+    class: "deterministic",
+    run: changeAspectRatioHandler,
+  });
 }
