@@ -29,6 +29,7 @@ import { refineMatte as realRefineMatte } from "@/lib/mask/rvm";
 import type { GroundResult } from "@/lib/mask/types";
 import {
   createMask as realCreateMask,
+  findByHash as realFindMaskByHash,
   type MaskRow,
 } from "@/lib/repo/masks";
 import {
@@ -37,6 +38,7 @@ import {
 } from "@/lib/repo/videos";
 import {
   getSignedUrl as realGetSignedUrl,
+  signStorageKey as realSignStorageKey,
   uploadObject as realUploadObject,
   type UploadResult,
 } from "@/lib/storage";
@@ -59,6 +61,13 @@ export type MaskObjectOutput = {
   /** Storage key for the persisted matte. */
   storage_key: string;
   prompt_hash: string;
+  /**
+   * MASK-6 cache hit indicator. `true` when the mask was loaded from a prior
+   * `masks` row keyed by (video_id, prompt_hash) — pipeline did not run.
+   * Cached responses omit `sam2_selection_url`, `anchor_frame_url`, and
+   * `florence_confidence` because those are runtime-only signals.
+   */
+  cached: boolean;
 };
 
 export type MaskObjectDeps = {
@@ -74,6 +83,10 @@ export type MaskObjectDeps = {
   sign?: (path: string) => Promise<string>;
   createMaskRow?: typeof realCreateMask;
   videosRepo?: VideosRepo;
+  /** MASK-6 — lookup keyed by (video_id, prompt_hash). */
+  findMaskByHash?: typeof realFindMaskByHash;
+  /** MASK-6 — sign a `<bucket>/<path>` storage key directly (cache hits). */
+  signStorageKey?: typeof realSignStorageKey;
   /** Clock override for deterministic tests. */
   now?: () => Date;
 };
@@ -99,10 +112,42 @@ export function makeMaskObjectHandler(deps: MaskObjectDeps = {}): HandlerFn {
   const sign = deps.sign ?? ((path: string) => realGetSignedUrl(BUCKETS.masks, path));
   const createMaskRow = deps.createMaskRow ?? realCreateMask;
   const videosRepo = deps.videosRepo ?? defaultVideosRepo();
+  const findMaskByHash = deps.findMaskByHash ?? realFindMaskByHash;
+  const signStorageKey = deps.signStorageKey ?? realSignStorageKey;
 
   return async (rawArgs, ctx): Promise<MaskObjectOutput> => {
     const args = maskObjectInput.parse(rawArgs);
     const promptHash = hashPrompt(args.video_id, args.object_description);
+
+    // MASK-6 — cache lookup. Same (video_id, object_description) returns the
+    // prior mask without spending a Replicate cent. Invalidation is implicit:
+    // edits create a new `videos` row (new video_id) → new prompt_hash.
+    const cachedRow = await findMaskByHash(args.video_id, promptHash).catch(
+      () => null,
+    );
+    if (cachedRow && cachedRow.sam2_output_url) {
+      await ctx.emitStage("verifying", {
+        message: "cache hit — reusing prior mask",
+        payload: {
+          mask_id: cachedRow.id,
+          prompt_hash: promptHash,
+          cached: true,
+        },
+      });
+      const cachedUrl = await signStorageKey(cachedRow.sam2_output_url);
+      return {
+        mask_id: cachedRow.id,
+        mask_url: cachedUrl,
+        quality_score: cachedRow.quality_score ?? 0,
+        coverage_frames: cachedRow.coverage_frames ?? 0,
+        sam2_selection_url: "",
+        anchor_frame_url: "",
+        florence_confidence: 0,
+        storage_key: cachedRow.sam2_output_url,
+        prompt_hash: promptHash,
+        cached: true,
+      };
+    }
 
     // Stage 1 — masking (grounding).
     await ctx.emitStage("masking", {
@@ -205,6 +250,7 @@ export function makeMaskObjectHandler(deps: MaskObjectDeps = {}): HandlerFn {
       florence_confidence: grounded.confidence,
       storage_key: uploaded.storageKey,
       prompt_hash: promptHash,
+      cached: false,
     };
   };
 }

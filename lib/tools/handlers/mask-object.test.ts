@@ -180,6 +180,7 @@ describe("mask_object handler — happy path", () => {
     expect(out.sam2_selection_url).toBe("https://cdn/sam2.webm");
     expect(out.anchor_frame_url).toBe("https://cdn/anchor-0.png");
     expect(out.florence_confidence).toBe(1);
+    expect(out.cached).toBe(false);
 
     const stages = events.filter((e) => e.event === "stage").map((e) => e.stage);
     expect(stages).toEqual([
@@ -381,5 +382,242 @@ describe("hashPrompt", () => {
   it("changes when video_id or description differs", () => {
     expect(hashPrompt(VIDEO_ID, "a")).not.toBe(hashPrompt(VIDEO_ID, "b"));
     expect(hashPrompt("v1", "a")).not.toBe(hashPrompt("v2", "a"));
+  });
+});
+
+describe("mask_object handler — MASK-6 cache", () => {
+  let repo: InMemoryJobsRepo;
+
+  beforeEach(() => {
+    repo = new InMemoryJobsRepo();
+    setJobsRepo(repo);
+    clearHandlers();
+  });
+
+  it("returns the cached mask without invoking Florence-2 / SAM2 / RVM", async () => {
+    const ground = vi.fn();
+    const propagate = vi.fn();
+    const refine = vi.fn();
+    const upload = vi.fn();
+    const fetchFn = vi.fn();
+    const createMaskRow = vi.fn();
+    const cachedHash = hashPrompt(VIDEO_ID, PROMPT);
+    const cachedRow = makeMaskRow({
+      id: "cached-mask-1",
+      sam2_output_url: `${BUCKETS.masks}/${VIDEO_ID}/${cachedHash}/matte.mp4`,
+      quality_score: 0.85,
+      coverage_frames: 240,
+      prompt_hash: cachedHash,
+    });
+    const findMaskByHash = vi.fn(async () => cachedRow);
+    const signStorageKey = vi.fn(
+      async (key: string) => `https://signed/cache/${key}`,
+    );
+
+    const handler = makeMaskObjectHandler({
+      ground,
+      propagate,
+      refine,
+      upload: upload as unknown as NonNullable<Parameters<typeof makeMaskObjectHandler>[0]>["upload"],
+      fetch: fetchFn as unknown as typeof fetch,
+      createMaskRow,
+      findMaskByHash,
+      signStorageKey,
+      videosRepo: makeVideosRepo(),
+    });
+    registerHandler("mask_object", { class: "intelligence", run: handler });
+
+    const events: LongJobMessage[] = [];
+    const ctx: DispatchContext = {
+      project_id: "proj-1",
+      video_id: VIDEO_ID,
+      request_id: "req-cache-hit",
+      onEvent: (ev) => events.push(ev),
+    };
+
+    const started = Date.now();
+    const res = await dispatchTool(
+      "mask_object",
+      { video_id: VIDEO_ID, object_description: PROMPT },
+      ctx,
+    );
+    const elapsed = Date.now() - started;
+
+    expect(res.ok).toBe(true);
+    const out = res.result as Record<string, unknown>;
+    expect(out.cached).toBe(true);
+    expect(out.mask_id).toBe("cached-mask-1");
+    expect(out.mask_url).toBe(
+      `https://signed/cache/${BUCKETS.masks}/${VIDEO_ID}/${cachedHash}/matte.mp4`,
+    );
+    expect(out.quality_score).toBe(0.85);
+    expect(out.coverage_frames).toBe(240);
+    expect(out.prompt_hash).toBe(cachedHash);
+
+    // Pipeline calls never fired.
+    expect(ground).not.toHaveBeenCalled();
+    expect(propagate).not.toHaveBeenCalled();
+    expect(refine).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(createMaskRow).not.toHaveBeenCalled();
+
+    // Single signal stage emitted (verifying), pipeline stages absent.
+    expect(events.filter((e) => e.event === "stage").map((e) => e.stage)).toEqual([
+      "verifying",
+    ]);
+
+    // PRD MASK-6 latency target: cache hit returns in <200ms (mocks are
+    // instantaneous, so this is a regression guard against slipping back
+    // into the live pipeline by accident).
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it("falls through to the full pipeline on cache miss", async () => {
+    const findMaskByHash = vi.fn(async () => null);
+    const ground = vi.fn().mockResolvedValue(stubGrounded());
+    const propagate = vi.fn().mockResolvedValue({
+      maskVideoUrl: "https://cdn/sam2.webm",
+      outputs: ["https://cdn/sam2.webm"],
+      clickFrameIndex: 0,
+      clickCoordinate: { x: 200, y: 250 },
+    });
+    const refine = vi.fn().mockResolvedValue({
+      matteUrl: "https://cdn/rvm.mp4",
+      outputType: "alpha-mask",
+      modelRef: "ariel/rvm:v",
+      modelVersion: "v",
+    });
+
+    const handler = makeMaskObjectHandler({
+      ground,
+      propagate,
+      refine,
+      upload: vi.fn(async (path: string) => ({
+        bucket: BUCKETS.masks,
+        path,
+        fullPath: `${BUCKETS.masks}/${path}`,
+        supabaseUri: `supabase://${BUCKETS.masks}/${path}`,
+        storageKey: `${BUCKETS.masks}/${path}`,
+      })),
+      sign: vi.fn(async (p: string) => `https://signed/${p}`),
+      createMaskRow: vi.fn(async () => makeMaskRow()),
+      fetch: fetchReturning(fattBytes()),
+      findMaskByHash,
+      videosRepo: makeVideosRepo(),
+    });
+    registerHandler("mask_object", { class: "intelligence", run: handler });
+
+    const ctx: DispatchContext = {
+      project_id: "proj-1",
+      video_id: VIDEO_ID,
+      request_id: "req-cache-miss",
+    };
+
+    const res = await dispatchTool(
+      "mask_object",
+      { video_id: VIDEO_ID, object_description: PROMPT },
+      ctx,
+    );
+
+    expect(res.ok).toBe(true);
+    expect(findMaskByHash).toHaveBeenCalledWith(VIDEO_ID, hashPrompt(VIDEO_ID, PROMPT));
+    expect(ground).toHaveBeenCalledTimes(1);
+    expect(propagate).toHaveBeenCalledTimes(1);
+    expect(refine).toHaveBeenCalledTimes(1);
+    const out = res.result as Record<string, unknown>;
+    expect(out.cached).toBe(false);
+  });
+
+  it("falls through to the pipeline if the cache row has no sam2_output_url", async () => {
+    const partialRow = makeMaskRow({
+      id: "partial-row",
+      sam2_output_url: null,
+      prompt_hash: hashPrompt(VIDEO_ID, PROMPT),
+    });
+    const findMaskByHash = vi.fn(async () => partialRow);
+    const ground = vi.fn().mockResolvedValue(stubGrounded());
+
+    const handler = makeMaskObjectHandler({
+      ground,
+      propagate: vi.fn().mockResolvedValue({
+        maskVideoUrl: "https://cdn/sam2.webm",
+        outputs: ["https://cdn/sam2.webm"],
+        clickFrameIndex: 0,
+        clickCoordinate: { x: 0, y: 0 },
+      }),
+      refine: vi.fn().mockResolvedValue({
+        matteUrl: "https://cdn/rvm.mp4",
+        outputType: "alpha-mask",
+        modelRef: "ariel/rvm:v",
+        modelVersion: "v",
+      }),
+      upload: vi.fn(async (path: string) => ({
+        bucket: BUCKETS.masks,
+        path,
+        fullPath: `${BUCKETS.masks}/${path}`,
+        supabaseUri: `supabase://${BUCKETS.masks}/${path}`,
+        storageKey: `${BUCKETS.masks}/${path}`,
+      })),
+      sign: vi.fn(async (p: string) => `https://signed/${p}`),
+      createMaskRow: vi.fn(async () => makeMaskRow()),
+      fetch: fetchReturning(fattBytes()),
+      findMaskByHash,
+      videosRepo: makeVideosRepo(),
+    });
+    registerHandler("mask_object", { class: "intelligence", run: handler });
+
+    const res = await dispatchTool(
+      "mask_object",
+      { video_id: VIDEO_ID, object_description: PROMPT },
+      { project_id: "proj-1", video_id: VIDEO_ID, request_id: "r" },
+    );
+    expect(res.ok).toBe(true);
+    expect(ground).toHaveBeenCalledTimes(1);
+    expect((res.result as Record<string, unknown>).cached).toBe(false);
+  });
+
+  it("treats findMaskByHash errors as a soft miss (logs + falls through)", async () => {
+    const findMaskByHash = vi
+      .fn()
+      .mockRejectedValue(new Error("supabase 500"));
+    const ground = vi.fn().mockResolvedValue(stubGrounded());
+
+    const handler = makeMaskObjectHandler({
+      ground,
+      propagate: vi.fn().mockResolvedValue({
+        maskVideoUrl: "https://cdn/sam2.webm",
+        outputs: ["https://cdn/sam2.webm"],
+        clickFrameIndex: 0,
+        clickCoordinate: { x: 0, y: 0 },
+      }),
+      refine: vi.fn().mockResolvedValue({
+        matteUrl: "https://cdn/rvm.mp4",
+        outputType: "alpha-mask",
+        modelRef: "ariel/rvm:v",
+        modelVersion: "v",
+      }),
+      upload: vi.fn(async (path: string) => ({
+        bucket: BUCKETS.masks,
+        path,
+        fullPath: `${BUCKETS.masks}/${path}`,
+        supabaseUri: `supabase://${BUCKETS.masks}/${path}`,
+        storageKey: `${BUCKETS.masks}/${path}`,
+      })),
+      sign: vi.fn(async (p: string) => `https://signed/${p}`),
+      createMaskRow: vi.fn(async () => makeMaskRow()),
+      fetch: fetchReturning(fattBytes()),
+      findMaskByHash,
+      videosRepo: makeVideosRepo(),
+    });
+    registerHandler("mask_object", { class: "intelligence", run: handler });
+
+    const res = await dispatchTool(
+      "mask_object",
+      { video_id: VIDEO_ID, object_description: PROMPT },
+      { project_id: "proj-1", video_id: VIDEO_ID, request_id: "r" },
+    );
+    expect(res.ok).toBe(true);
+    expect(ground).toHaveBeenCalledTimes(1);
   });
 });
