@@ -88,6 +88,12 @@ import {
   readKardFlags as realReadKardFlags,
   type KardFlags,
 } from "./flags";
+import { buildPipelinePrompts } from "./prompt-builder";
+import {
+  targetedResample as realTargetedResample,
+  type TargetedResampleDeps,
+} from "./targeted-resample";
+import { computeFrameDiff as realComputeFrameDiff } from "@/lib/ver/frame-diff";
 import type { VerifyEditOutput } from "@/lib/tools/verify-edit";
 
 export type EditRegionOutput = {
@@ -111,6 +117,8 @@ export type EditRegionOutput = {
   };
   attempts: number;
   retried: boolean;
+  /** Which retry strategy ran — null when retry wasn't needed. */
+  retry_strategy: "targeted_resample" | "reseed" | null;
   composite_ssim: number;
   feather_px: number;
   elapsed_ms: number;
@@ -172,6 +180,15 @@ export type EditRegionDeps = {
    */
   flags?: KardFlags;
   readFlags?: typeof realReadKardFlags;
+  /**
+   * KARD-8 — targeted resample orchestrator. When the flag is on,
+   * edit_region prefers this over a full reseed on verification
+   * failure. Requires `computeFrameDiff` + a full set of VACE
+   * segment ops (see TargetedResampleDeps).
+   */
+  targetedResample?: typeof realTargetedResample;
+  targetedResampleDeps?: TargetedResampleDeps;
+  computeFrameDiff?: typeof realComputeFrameDiff;
 };
 
 export const editRegionLongHandler: LongToolHandler = {
@@ -208,6 +225,8 @@ export async function runEditRegion(
   const readFileFn = deps.readFile ?? realReadFile;
   const makeTempDir = deps.makeTempDir ?? defaultMakeTempDir;
   const cleanupTempDir = deps.cleanupTempDir ?? defaultCleanupTempDir;
+  const targetedResampleFn = deps.targetedResample ?? realTargetedResample;
+  const computeFrameDiffFn = deps.computeFrameDiff ?? realComputeFrameDiff;
 
   // ---- 0. Intent parse + shot selection (inline, no stage emit) ---------
 
@@ -229,6 +248,15 @@ export async function runEditRegion(
 
   const video = await videosRepo.getById(parsed.video_id);
   const videoUrl = await videosRepo.getPlaybackUrl(video);
+
+  // Mode-aware prompts: remove rewrites Flux / VACE as an inpaint
+  // directive while keeping the user's original text for the verifier.
+  // Other modes pass through verbatim until KARD-10/11.
+  const prompts = buildPipelinePrompts({
+    mode: parsed.mode,
+    instruction: parsed.instruction,
+    object_description: parsed.object_description,
+  });
 
   // ---- 1. Masking -----------------------------------------------------
 
@@ -340,7 +368,7 @@ export async function runEditRegion(
     editResult = await editKeyframeFn({
       anchorImageUrl: anchorUrl,
       maskImageUrl: mask.mask_url,
-      instruction: parsed.instruction,
+      instruction: prompts.fluxPrompt,
       depthImageUrl: sceneGraph?.depth_map_url,
     });
   } catch (err) {
@@ -369,7 +397,7 @@ export async function runEditRegion(
       sourceVideoUrl: videoUrl,
       maskVideoUrl: mask.mask_url,
       editedAnchorImageUrl: editResult.editedImageUrl,
-      instruction: parsed.instruction,
+      instruction: prompts.vacePrompt,
       depthVideoUrl: sceneGraph?.depth_map_url,
       seed: 1,
       options: vaceOptions,
@@ -393,7 +421,7 @@ export async function runEditRegion(
     verdict = await verifyPropagationFn({
       sourceVideoUrl: videoUrl,
       propagatedVideoUrl: propagation.videoUrl,
-      instruction: parsed.instruction,
+      instruction: prompts.verifyPrompt,
       maskPreviewUrl: mask.mask_url,
     });
   } catch (err) {
@@ -406,46 +434,109 @@ export async function runEditRegion(
 
   let attempts = 1;
   let retried = false;
+  let activePropagatedUrl = propagation.videoUrl;
+  let retry_strategy: "targeted_resample" | "reseed" | null = null;
 
-  // ---- 7. Retry on fail (reseed, best-of-2) ---------------------------
+  // ---- 7. Retry on fail (targeted resample → else reseed) -------------
 
   if (verdict.verdict === "fail") {
     retried = true;
     await ctx.emitStage("retrying", {
-      message: `Verifier scored ${verdict.score} — reseeding VACE`,
-      payload: { first_score: verdict.score, notes: verdict.notes },
+      message: `Verifier scored ${verdict.score} — selecting retry strategy`,
+      payload: {
+        first_score: verdict.score,
+        notes: verdict.notes,
+        enable_targeted_resample: flags.enable_targeted_resample,
+      },
     });
 
-    let secondPropagation: PropagateVaceResult;
+    let retryPropagatedUrl: string | null = null;
+
+    // KARD-8 — prefer targeted resample when flag is on. Swallows
+    // "no_op" and falls through to full reseed below. All other
+    // targeted-resample errors bubble up as verification_failed_after_retry
+    // so the operator sees a real failure rather than a silent reseed.
+    if (flags.enable_targeted_resample && video.duration_s && video.duration_s > 0) {
+      try {
+        const frameDiff = await computeFrameDiffFn(
+          videoUrl,
+          propagation.videoUrl,
+        );
+        const resampled = await targetedResampleFn(
+          {
+            sourceVideoUrl: videoUrl,
+            maskVideoUrl: mask.mask_url,
+            propagatedVideoUrl: propagation.videoUrl,
+            editedAnchorImageUrl: editResult.editedImageUrl,
+            instruction: prompts.vacePrompt,
+            clip_duration_s: video.duration_s,
+            seed: propagation.seed,
+            frameDiff,
+            depthVideoUrl: sceneGraph?.depth_map_url,
+          },
+          deps.targetedResampleDeps ?? {},
+        );
+        retryPropagatedUrl = resampled.outputVideoUrl;
+        retry_strategy = "targeted_resample";
+      } catch (err) {
+        const code = (err as { code?: string })?.code;
+        if (code !== "no_op") {
+          throw new EditRegionError(
+            "verification_failed_after_retry",
+            `targeted_resample_errored: ${err instanceof Error ? err.message : String(err)}`,
+            err,
+          );
+        }
+        // no_op → fall through to reseed
+      }
+    }
+
+    // Full-reseed fallback — same behaviour as pre-KARD-8.
+    if (!retryPropagatedUrl) {
+      let secondPropagation: PropagateVaceResult;
+      try {
+        secondPropagation = await propagateVaceFn({
+          sourceVideoUrl: videoUrl,
+          maskVideoUrl: mask.mask_url,
+          editedAnchorImageUrl: editResult.editedImageUrl,
+          instruction: prompts.vacePrompt,
+          depthVideoUrl: sceneGraph?.depth_map_url,
+          seed: propagation.seed + 100,
+          options: vaceOptions,
+        });
+      } catch (err) {
+        throw new EditRegionError(
+          "verification_failed_after_retry",
+          `retry_attempt_errored: ${err instanceof Error ? err.message : String(err)}`,
+          err,
+        );
+      }
+      retryPropagatedUrl = secondPropagation.videoUrl;
+      propagation = secondPropagation;
+      retry_strategy = "reseed";
+    }
+
     let secondVerdict: VerifyEditOutput;
     try {
-      secondPropagation = await propagateVaceFn({
-        sourceVideoUrl: videoUrl,
-        maskVideoUrl: mask.mask_url,
-        editedAnchorImageUrl: editResult.editedImageUrl,
-        instruction: parsed.instruction,
-        depthVideoUrl: sceneGraph?.depth_map_url,
-        seed: propagation.seed + 100,
-        options: vaceOptions,
-      });
       secondVerdict = await verifyPropagationFn({
         sourceVideoUrl: videoUrl,
-        propagatedVideoUrl: secondPropagation.videoUrl,
-        instruction: parsed.instruction,
+        propagatedVideoUrl: retryPropagatedUrl,
+        instruction: prompts.verifyPrompt,
         maskPreviewUrl: mask.mask_url,
       });
     } catch (err) {
       throw new EditRegionError(
         "verification_failed_after_retry",
-        `retry_attempt_errored: ${err instanceof Error ? err.message : String(err)}`,
+        `retry_verify_errored: ${err instanceof Error ? err.message : String(err)}`,
         err,
       );
     }
+
     attempts = 2;
 
-    // Keep the best attempt.
+    // Keep the retry if it scored at least as well as the first pass.
     if (secondVerdict.score >= verdict.score) {
-      propagation = secondPropagation;
+      activePropagatedUrl = retryPropagatedUrl;
       verdict = secondVerdict;
     }
   }
@@ -471,7 +562,7 @@ export async function runEditRegion(
     compResult = await compositeFn(
       {
         sourceVideoUrl: videoUrl,
-        generatedVideoUrl: propagation.videoUrl,
+        generatedVideoUrl: activePropagatedUrl,
         maskVideoUrl: mask.mask_url,
       },
       outputPath,
@@ -553,6 +644,7 @@ export async function runEditRegion(
     },
     attempts,
     retried,
+    retry_strategy,
     composite_ssim: compResult.ssim_unmasked,
     feather_px: compResult.featherPx,
     elapsed_ms: Date.now() - started,

@@ -271,6 +271,21 @@ function makeDeps(overrides: Partial<EditRegionDeps> = {}): EditRegionDeps {
     readFile: vi.fn(async () => new Uint8Array([1, 2, 3])),
     makeTempDir: vi.fn(async () => "/tmp/kard-test"),
     cleanupTempDir: vi.fn(async () => {}),
+    // Default stubs for KARD-8 targeted resample — tests that exercise
+    // the retry path and want reseed behaviour get a "no_op" here; tests
+    // that want the resample path override these explicitly.
+    computeFrameDiff: vi.fn(async () => ({
+      frames: [{ t_s: 0, ssim: 0.99, diff_score: 0.01 }],
+      mean_ssim: 0.99,
+      mean_diff: 0.01,
+    })),
+    targetedResample: vi.fn(async () => {
+      const { TargetedResampleError } = await import("./targeted-resample");
+      throw new TargetedResampleError(
+        "no_op",
+        "default test stub declines resample",
+      );
+    }),
   };
   return { ...base, ...overrides };
 }
@@ -732,6 +747,230 @@ describe("runEditRegion — KARD-12 feature flags", () => {
     expect(call.options.guidance_scale_outside_mask).toBe(
       KARD_VACE_DEFAULTS.guidance_scale_inside_mask,
     );
+  });
+});
+
+describe("runEditRegion — KARD-8 targeted resample", () => {
+  const FAILING_VERIFY = vi
+    .fn<() => Promise<VerifyEditOutput>>()
+    .mockResolvedValueOnce({ verdict: "fail", score: 2, notes: "drift" })
+    .mockResolvedValueOnce({ verdict: "pass", score: 5, notes: "clean" });
+
+  beforeEach(() => {
+    FAILING_VERIFY.mockClear();
+    FAILING_VERIFY.mockResolvedValueOnce({ verdict: "fail", score: 2, notes: "drift" });
+    FAILING_VERIFY.mockResolvedValueOnce({ verdict: "pass", score: 5, notes: "clean" });
+  });
+
+  it("tries targetedResample first when the flag is on, falls back to reseed on no_op", async () => {
+    const { ctx } = makeCtx();
+    const targetedResample = vi.fn(async () => {
+      const { TargetedResampleError } = await import("./targeted-resample");
+      throw new TargetedResampleError(
+        "no_op",
+        "targeted resample declined: no_bad_ranges",
+      );
+    });
+    const computeFrameDiff = vi.fn(async () => ({
+      frames: [{ t_s: 0, ssim: 0.99, diff_score: 0.01 }],
+      mean_ssim: 0.99,
+      mean_diff: 0.01,
+    }));
+    const deps = makeDeps({
+      flags: { ...KARD_FLAGS_DEFAULT },
+      verifyPropagation: FAILING_VERIFY,
+      targetedResample,
+      computeFrameDiff,
+    });
+
+    const out = await runEditRegion(BASE_ARGS, ctx, deps);
+    expect(targetedResample).toHaveBeenCalledTimes(1);
+    expect(computeFrameDiff).toHaveBeenCalledTimes(1);
+    // Fell back to reseed — propagateVace called twice (initial + retry).
+    expect((deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(2);
+    expect(out.retry_strategy).toBe("reseed");
+    expect(out.retried).toBe(true);
+  });
+
+  it("uses the targeted resample output as the retry when it succeeds", async () => {
+    const { ctx } = makeCtx();
+    const targetedResample = vi.fn(async () => ({
+      outputVideoUrl: "https://scratch/resampled.mp4",
+      decision: {
+        action: "resample" as const,
+        ranges: [
+          { start_s: 1, end_s: 2, worst_ssim: 0.4, frame_count: 3 },
+        ],
+      },
+      segments: [
+        {
+          range: { start_s: 1, end_s: 2, worst_ssim: 0.4, frame_count: 3 },
+          videoUrl: "https://scratch/seg.mp4",
+          seed: 42,
+        },
+      ],
+    }));
+    const computeFrameDiff = vi.fn(async () => ({
+      frames: [
+        { t_s: 0, ssim: 0.97, diff_score: 0.03 },
+        { t_s: 1, ssim: 0.4, diff_score: 0.6 },
+      ],
+      mean_ssim: 0.68,
+      mean_diff: 0.32,
+    }));
+    const deps = makeDeps({
+      flags: { ...KARD_FLAGS_DEFAULT },
+      verifyPropagation: FAILING_VERIFY,
+      targetedResample,
+      computeFrameDiff,
+    });
+
+    const out = await runEditRegion(BASE_ARGS, ctx, deps);
+    expect(targetedResample).toHaveBeenCalledTimes(1);
+    // No reseed — propagateVace stayed at one call.
+    expect((deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+    expect(out.retry_strategy).toBe("targeted_resample");
+
+    // Composite ran against the resampled output, not the first-pass propagated URL.
+    const compArg = (deps.composite as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(compArg.generatedVideoUrl).toBe("https://scratch/resampled.mp4");
+  });
+
+  it("flag off → skips targeted resample entirely, goes straight to reseed", async () => {
+    const { ctx } = makeCtx();
+    const targetedResample = vi.fn();
+    const computeFrameDiff = vi.fn();
+    const deps = makeDeps({
+      flags: { ...KARD_FLAGS_DEFAULT, enable_targeted_resample: false },
+      verifyPropagation: FAILING_VERIFY,
+      targetedResample,
+      computeFrameDiff,
+    });
+    const out = await runEditRegion(BASE_ARGS, ctx, deps);
+
+    expect(targetedResample).not.toHaveBeenCalled();
+    expect(computeFrameDiff).not.toHaveBeenCalled();
+    expect(out.retry_strategy).toBe("reseed");
+    expect((deps.propagateVace as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(2);
+  });
+
+  it("retry_strategy is null when the first verify passes", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps(); // default verifier passes
+    const out = await runEditRegion(BASE_ARGS, ctx, deps);
+    expect(out.retry_strategy).toBeNull();
+    expect(out.retried).toBe(false);
+  });
+
+  it("real targeted-resample errors (not no_op) surface as verification_failed_after_retry", async () => {
+    const { ctx } = makeCtx();
+    const targetedResample = vi.fn(async () => {
+      const { TargetedResampleError } = await import("./targeted-resample");
+      throw new TargetedResampleError("vace_failed", "vace died on segment 0");
+    });
+    const computeFrameDiff = vi.fn(async () => ({
+      frames: [{ t_s: 1, ssim: 0.4, diff_score: 0.6 }],
+      mean_ssim: 0.4,
+      mean_diff: 0.6,
+    }));
+    const deps = makeDeps({
+      flags: { ...KARD_FLAGS_DEFAULT },
+      verifyPropagation: FAILING_VERIFY,
+      targetedResample,
+      computeFrameDiff,
+    });
+    await expect(runEditRegion(BASE_ARGS, ctx, deps)).rejects.toMatchObject({
+      code: "verification_failed_after_retry",
+    });
+  });
+});
+
+describe("runEditRegion — KARD-9 remove mode", () => {
+  const REMOVE_ARGS = {
+    video_id: VIDEO_ID,
+    object_description: "the white coffee cup",
+    instruction: "remove the coffee cup from the table",
+    mode: "remove" as const,
+  };
+
+  it("rewrites Flux + VACE prompts with an inpaint directive", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+
+    const fluxCall = (deps.editKeyframe as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    const vaceCall = (deps.propagateVace as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+
+    expect(fluxCall.instruction).toMatch(/remove the white coffee cup/i);
+    expect(fluxCall.instruction).toMatch(/inpaint/i);
+    expect(fluxCall.instruction).toMatch(/outside the mask/i);
+    expect(vaceCall.instruction).toBe(fluxCall.instruction);
+  });
+
+  it("keeps the user's original instruction for the verifier", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+
+    const verifyCall = (
+      deps.verifyPropagation as ReturnType<typeof vi.fn>
+    ).mock.calls[0][0];
+    expect(verifyCall.instruction).toBe(
+      "remove the coffee cup from the table",
+    );
+  });
+
+  it("emits mode=remove in the masking stage payload", async () => {
+    const { ctx, stages } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+    const masking = stages.find((s) => s.stage === "masking");
+    expect(masking?.opts.payload).toMatchObject({ mode: "remove" });
+  });
+
+  it("does not emit scene_graph for remove mode", async () => {
+    const { ctx, stages } = makeCtx();
+    const deps = makeDeps();
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+    expect(stages.map((s) => s.stage)).not.toContain("scene_graph");
+    expect(deps.extractSceneGraph).not.toHaveBeenCalled();
+  });
+
+  it("retry uses the rewritten inpaint prompt, not the user's text", async () => {
+    const { ctx } = makeCtx();
+    const verifyPropagation = vi
+      .fn<() => Promise<VerifyEditOutput>>()
+      .mockResolvedValueOnce({ verdict: "fail", score: 2, notes: "still visible" })
+      .mockResolvedValueOnce({ verdict: "pass", score: 5, notes: "clean" });
+    const deps = makeDeps({ verifyPropagation });
+    await runEditRegion(REMOVE_ARGS, ctx, deps);
+
+    const vaceCalls = (deps.propagateVace as ReturnType<typeof vi.fn>).mock
+      .calls;
+    expect(vaceCalls).toHaveLength(2);
+    for (const c of vaceCalls) {
+      expect(c[0].instruction).toMatch(/inpaint/i);
+    }
+    // Verifier always sees the user instruction, including on retry.
+    const verifyCalls = (
+      deps.verifyPropagation as ReturnType<typeof vi.fn>
+    ).mock.calls;
+    expect(verifyCalls).toHaveLength(2);
+    for (const c of verifyCalls) {
+      expect(c[0].instruction).toBe("remove the coffee cup from the table");
+    }
+  });
+
+  it("returns mode=remove in the EditRegionOutput", async () => {
+    const { ctx } = makeCtx();
+    const deps = makeDeps({
+      structureIntent: vi.fn(async () => stubIntent("removal")),
+    });
+    const out = await runEditRegion(REMOVE_ARGS, ctx, deps);
+    expect(out.mode).toBe("remove");
+    expect(out.edit_class).toBe("removal");
   });
 });
 
