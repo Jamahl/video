@@ -9,6 +9,7 @@ import { registerHandler } from "@/lib/tools/dispatch";
 import { trimHandler } from "./trim";
 import { changeSpeedHandler } from "./change-speed";
 import { concatHandler } from "./concat";
+import { splitHandler } from "./split";
 
 let registered = false;
 
@@ -19,4 +20,5 @@ export function registerDetHandlers(force = false): void {
   registerHandler("trim", { class: "deterministic", run: trimHandler });
   registerHandler("change_speed", { class: "deterministic", run: changeSpeedHandler });
   registerHandler("concat", { class: "deterministic", run: concatHandler });
+  registerHandler("split", { class: "deterministic", run: splitHandler });
 }
